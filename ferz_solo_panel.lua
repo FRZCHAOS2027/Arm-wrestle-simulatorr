@@ -1,7 +1,10 @@
 -- ================================
---  FERZ_SOLO PANEL v9.0
+--  FERZ_SOLO PANEL v9.8
 --  - Без орба
---  - Вся панель RGB (фон, обводка, заголовок, табы, кнопки)
+--  - Вся панель RGB
+--  - Асинхронный Auto Roll (не блокирует поток)
+--  - Логирование времени ответа ауры
+--  - Защита от перегрузки (не спамит, если вызов ещё идёт)
 -- ================================
 
 -- Удаляем старую панель
@@ -53,11 +56,12 @@ local cfg = {
     maxFps = false,
     antiAfk = false,
     autoHatch = false,
-    hatchInterval = 0.05,
+    hatchInterval = 0.02,
     eggName = "Earth",
     auraCount = 0,
     bestAura = nil,
     bestChance = math.huge,
+    eggsOpened = 0,
     sessionStart = tick(),
 }
 
@@ -113,10 +117,10 @@ screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = pgui
 
--- ===== HUD =====
+-- ===== HUD (FPS/PING/Time) =====
 local hud = Instance.new("Frame")
 hud.Name = "FerzHUD"
-hud.Size = UDim2.new(0, 150, 0, 100)
+hud.Size = UDim2.new(0, 150, 0, 68)
 hud.Position = UDim2.new(0, 12, 0, 4)
 hud.BackgroundColor3 = Color3.fromRGB(8, 7, 14)
 hud.BackgroundTransparency = 0.55
@@ -154,20 +158,79 @@ end
 
 local fpsLabel   = makeHudLabel(1, "FPS: --")
 local pingLabel  = makeHudLabel(2, "PING: --ms")
-local auraCountL = makeHudLabel(3, "Auras: 0")
-local bestAuraL  = makeHudLabel(4, "Best: —")
-local timeLabel  = makeHudLabel(5, "Time: 00:00")
+local timeLabel  = makeHudLabel(3, "Time: 00:00")
 
 local rgbHue = 0
 RunService.RenderStepped:Connect(function(dt)
     rgbHue = (rgbHue + dt * 0.35) % 1
     local c = Color3.fromHSV(rgbHue, 1, 1)
     hudStroke.Color = c
-    for i, lbl in ipairs({fpsLabel, pingLabel, auraCountL, bestAuraL, timeLabel}) do
+    for i, lbl in ipairs({fpsLabel, pingLabel, timeLabel}) do
         local hue = (rgbHue + i * 0.08) % 1
         lbl.TextColor3 = Color3.fromHSV(hue, 1, 1)
     end
 end)
+
+-- ===== BEST STATS (справа сверху) =====
+local bestFrame = Instance.new("Frame")
+bestFrame.Name = "FerzBestStats"
+bestFrame.Size = UDim2.new(0, 180, 0, 70)
+bestFrame.Position = UDim2.new(1, -190, 0, 8)
+bestFrame.BackgroundColor3 = Color3.fromRGB(8, 7, 14)
+bestFrame.BackgroundTransparency = 0.55
+bestFrame.BorderSizePixel = 0
+bestFrame.Active = false
+bestFrame.Parent = screenGui
+Instance.new("UICorner", bestFrame).CornerRadius = UDim.new(0, 8)
+
+local bestStroke = Instance.new("UIStroke")
+bestStroke.Thickness = 1.5
+bestStroke.Color = Color3.fromRGB(255, 0, 0)
+bestStroke.Transparency = 0.1
+bestStroke.Parent = bestFrame
+
+local bestLayout = Instance.new("UIListLayout")
+bestLayout.Padding = UDim.new(0, 2)
+bestLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+bestLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+bestLayout.SortOrder = Enum.SortOrder.LayoutOrder
+bestLayout.Parent = bestFrame
+
+local function makeBestLabel(order, text)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -8, 0, 18)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+    lbl.Font = Enum.Font.Code
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Center
+    lbl.LayoutOrder = order
+    lbl.Parent = bestFrame
+    return lbl
+end
+
+local bestAuraTop   = makeBestLabel(1, "Best Aura: —")
+local aurasOpenedTop = makeBestLabel(2, "Auras: 0")
+local eggsOpenedTop = makeBestLabel(3, "Eggs: 0")
+
+RunService.RenderStepped:Connect(function(dt)
+    local c = Color3.fromHSV(rgbHue, 1, 1)
+    bestStroke.Color = c
+end)
+
+local function refreshBestStats()
+    if cfg.bestAura then
+        local ch = auraChances[cfg.bestAura]
+        local chText = ch and (" (" .. formatChance(ch) .. ")") or ""
+        bestAuraTop.Text = "Best Aura: " .. cfg.bestAura .. chText
+    else
+        bestAuraTop.Text = "Best Aura: —"
+    end
+    aurasOpenedTop.Text = "Auras: " .. cfg.auraCount
+    eggsOpenedTop.Text = "Eggs: " .. cfg.eggsOpened
+end
+refreshBestStats()
 
 local fpsFrames, fpsAccum = 0, 0
 RunService.RenderStepped:Connect(function(dt)
@@ -198,21 +261,6 @@ task.spawn(function()
         task.wait(1)
     end
 end)
-
-local function refreshAuraStats()
-    auraCountL.Text = "Auras: " .. cfg.auraCount
-    if cfg.bestAura then
-        local ch = auraChances[cfg.bestAura]
-        if ch then
-            bestAuraL.Text = string.format("Best: %s (%s)", cfg.bestAura, formatChance(ch))
-        else
-            bestAuraL.Text = "Best: " .. cfg.bestAura
-        end
-    else
-        bestAuraL.Text = "Best: —"
-    end
-end
-refreshAuraStats()
 
 -- Toast
 local toastHolder = Instance.new("Frame")
@@ -883,7 +931,7 @@ local eggCounter = Instance.new("TextLabel")
 eggCounter.Size = UDim2.new(1, 0, 0, 20)
 eggCounter.Position = UDim2.new(0, 0, 0, 0)
 eggCounter.BackgroundTransparency = 1
-eggCounter.Text = "Hatched: 0"
+eggCounter.Text = "Eggs: 0"
 eggCounter.TextColor3 = THEME.accent
 eggCounter.Font = getFont()
 eggCounter.TextSize = 12
@@ -1061,22 +1109,57 @@ hatchPlus.MouseButton1Click:Connect(function()
 end)
 refreshHatchInt()
 
+-- ==== АВТО-ХАТЧ + АСИНХРОННЫЙ СЧЁТЧИК v9.8 ====
+local hatchBusy = false
 task.spawn(function()
     while true do
         task.wait(cfg.hatchInterval)
-        if cfg.autoHatch and purchaseEgg then
-            local ok, res = pcall(function()
-                return purchaseEgg:InvokeServer(cfg.eggName, nil, nil, false, nil, true, nil)
-            end)
-            if ok and res then
-                if type(res) == "table" and res[1] and type(res[1]) == "table" then
-                    local petName = tostring(res[1][1] or "?")
-                    local rarity = tostring(res[2] or "?")
-                    hatchedCount = hatchedCount + 1
-                    eggCounter.Text = "Hatched: " .. hatchedCount
-                    addLog("🥚 " .. petName .. " (" .. rarity .. ")", THEME.ok)
+        if cfg.autoHatch and purchaseEgg and not hatchBusy then
+            hatchBusy = true
+            task.spawn(function()
+                local ok, res = pcall(function()
+                    return purchaseEgg:InvokeServer(cfg.eggName, nil, nil, false, nil, true, nil)
+                end)
+
+                if ok and res then
+                    local isCooldown = false
+                    if type(res) == "string" and res == "Cooldown" then
+                        isCooldown = true
+                    elseif type(res) == "table" and res[1] == "Cooldown" then
+                        isCooldown = true
+                    end
+
+                    if not isCooldown then
+                        local totalOpened = 0
+                        local lastPet = "?"
+
+                        if type(res) == "table" then
+                            for i, item in ipairs(res) do
+                                if item ~= "Cooldown" then
+                                    totalOpened = totalOpened + 1
+                                    if type(item) == "table" then
+                                        lastPet = tostring(item[1] or "?")
+                                    elseif type(item) == "string" then
+                                        lastPet = item
+                                    end
+                                end
+                            end
+                        elseif type(res) == "string" then
+                            totalOpened = 1
+                            lastPet = res
+                        end
+
+                        if totalOpened > 0 then
+                            cfg.eggsOpened = cfg.eggsOpened + totalOpened
+                            eggCounter.Text = "Eggs: " .. cfg.eggsOpened
+                            refreshBestStats()
+                            addLog("🥚 " .. lastPet .. " x" .. totalOpened, THEME.ok)
+                        end
+                    end
                 end
-            end
+
+                hatchBusy = false
+            end)
         end
     end
 end)
@@ -1145,24 +1228,34 @@ task.spawn(function()
     end
 end)
 
+-- Асинхронный Auto Roll + логирование времени ответа
+local rollBusy = false
 task.spawn(function()
     while true do
-        if cfg.roll and auraRoll then
-            local ok, res = pcall(function() return table.pack(auraRoll:InvokeServer()) end)
-            if ok and res and res[1] ~= nil then
-                local auraName = tostring(res[1])
-                cfg.auraCount = cfg.auraCount + 1
-                local ch = auraChances[auraName]
-                if ch and ch > 0 and ch < cfg.bestChance then
-                    cfg.bestChance = ch
-                    cfg.bestAura = auraName
-                end
-                refreshAuraStats()
-                local chText = ch and (" (" .. formatChance(ch) .. ")") or ""
-                addLog("🎲 " .. auraName .. chText, THEME.ok)
-                showToast(auraName .. chText, Color3.fromRGB(40, 80, 50))
-            end
-        end
         task.wait(cfg.intervalRoll)
+        if cfg.roll and auraRoll and not rollBusy then
+            rollBusy = true
+            task.spawn(function()
+                local t0 = tick()
+                local ok, res = pcall(function() return table.pack(auraRoll:InvokeServer()) end)
+                local elapsedMs = math.floor((tick() - t0) * 1000)
+
+                if ok and res and res[1] ~= nil then
+                    local auraName = tostring(res[1])
+                    cfg.auraCount = cfg.auraCount + 1
+                    local ch = auraChances[auraName]
+                    if ch and ch > 0 and ch < cfg.bestChance then
+                        cfg.bestChance = ch
+                        cfg.bestAura = auraName
+                    end
+                    refreshBestStats()
+                    local chText = ch and (" (" .. formatChance(ch) .. ")") or ""
+                    addLog("🎲 " .. auraName .. chText .. " [" .. elapsedMs .. "ms]", THEME.ok)
+                    showToast(auraName .. chText, Color3.fromRGB(40, 80, 50))
+                end
+
+                rollBusy = false
+            end)
+        end
     end
 end)
