@@ -1,13 +1,13 @@
 -- ================================
---  FERZ_SOLO PANEL v9.8
---  - Без орба
---  - Вся панель RGB
---  - Асинхронный Auto Roll (не блокирует поток)
---  - Логирование времени ответа ауры
---  - Защита от перегрузки (не спамит, если вызов ещё идёт)
+--  FERZ_SOLO PANEL v13.25.1
+--  - Скорость как v9.8: Roll 0.1, Hatch 0.02, Click 0.1
+--  - Логотип и Credits: только лицо аватара Mr_Danyal1
+--  - Event: Auto Gifts + Auto buy Santa Merchant + Krampus Merchant
+--  - HUD: draggable + clamp to screen
+--  - Логотип: прозрачный круг с обводкой
+--  - Кнопка сворачивания удалена
 -- ================================
 
--- Удаляем старую панель
 local pguiCheck = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 for _, d in ipairs(pguiCheck:GetChildren()) do
     if d.Name == "FerzSoloPanel" then d:Destroy() end
@@ -24,7 +24,7 @@ local VirtualUser = game:GetService("VirtualUser")
 local player    = Players.LocalPlayer
 local pgui      = player:WaitForChild("PlayerGui")
 
--- ==== Remotes (безопасно) ====
+-- ==== Remotes ====
 local SERVICES = RS:WaitForChild("Packages"):WaitForChild("Knit"):WaitForChild("Services")
 local toolOnClick = SERVICES:FindFirstChild("ToolService")
 toolOnClick = toolOnClick and toolOnClick:FindFirstChild("RE") and toolOnClick.RE:FindFirstChild("onClick")
@@ -33,71 +33,72 @@ auraRoll = auraRoll and auraRoll:FindFirstChild("RF") and auraRoll.RF:FindFirstC
 
 local eggService = SERVICES:FindFirstChild("EggService")
 local eggRE, eggRF
-local onOpenEgg, changeDeleteState, onVisualEgg
 local setAutoHatchState, purchaseEgg
-
 if eggService then
     eggRE = eggService:FindFirstChild("RE")
     eggRF = eggService:FindFirstChild("RF")
-    onOpenEgg = eggRE and eggRE:FindFirstChild("onOpenEgg")
-    changeDeleteState = eggRE and eggRE:FindFirstChild("changeDeleteState")
-    onVisualEgg = eggRE and eggRE:FindFirstChild("onVisualEgg")
     setAutoHatchState = eggRF and eggRF:FindFirstChild("SetAutoHatchState")
     purchaseEgg = eggRF and eggRF:FindFirstChild("purchaseEgg")
 end
 
+local elfWorkshopService = SERVICES:FindFirstChild("ElfWorkshopService")
+local giftCollect = elfWorkshopService and elfWorkshopService:FindFirstChild("RF") and elfWorkshopService.RF:FindFirstChild("Collect")
+
+local limitedMerchantService = SERVICES:FindFirstChild("LimitedMerchantService")
+local buyMerchantItem = limitedMerchantService
+    and limitedMerchantService:FindFirstChild("RF")
+    and limitedMerchantService.RF:FindFirstChild("BuyItem")
+
 -- ==== Config ====
 local cfg = {
-    onClick   = false,
-    roll      = false,
-    intervalClick = 0.1,
-    intervalRoll  = 0.1,
-    collapsed = false,
-    maxFps = false,
-    antiAfk = false,
-    autoHatch = false,
-    hatchInterval = 0.02,
+    onClick = false, roll = false,
+    intervalClick = 0.1, intervalRoll = 0.1,
+    collapsed = false, menuOpen = false,
+    maxFps = false, antiAfk = false,
+    autoHatch = false, hatchInterval = 0.02,
     eggName = "Earth",
-    auraCount = 0,
-    bestAura = nil,
-    bestChance = math.huge,
-    eggsOpened = 0,
-    sessionStart = tick(),
+    auraCount = 0, bestAura = nil, bestChance = math.huge,
+    eggsOpened = 0, sessionStart = tick(),
+    autoGifts = false,
+    giftsInterval = 0.3,
+    giftTotal = 0,
+    eventPause = 1,
+
+    autoSanta = false,
+    santaInterval = 0.25,
+    santaSlot = 1,
+    santaBuys = 0,
+
+    autoKrampus = false,
+    krampusInterval = 0.25,
+    krampusSlot = 1,
+    krampusBuys = 0,
 }
 
 -- ==== THEME ====
 local THEME = {
-    accent = Color3.fromRGB(160, 110, 255),
-    accent2 = Color3.fromRGB(90, 60, 200),
-    bgTop = Color3.fromRGB(18, 16, 28),
-    bgBottom = Color3.fromRGB(8, 7, 14),
-    text = Color3.fromRGB(220, 220, 240),
-    textDim = Color3.fromRGB(140, 140, 170),
-    ok = Color3.fromRGB(80, 220, 120),
-    err = Color3.fromRGB(255, 90, 90),
+    bg        = Color3.fromRGB(18, 10, 24),
+    bgHeader  = Color3.fromRGB(28, 14, 38),
+    bgSidebar = Color3.fromRGB(22, 12, 30),
+    bgCard    = Color3.fromRGB(38, 20, 52),
+    accent    = Color3.fromRGB(160, 80, 255),
+    accent2   = Color3.fromRGB(230, 50, 80),
+    text      = Color3.fromRGB(235, 225, 255),
+    textDim   = Color3.fromRGB(160, 140, 190),
+    ok        = Color3.fromRGB(80, 220, 120),
+    err       = Color3.fromRGB(255, 80, 100),
+    stroke    = Color3.fromRGB(90, 50, 130),
 }
 
-local FONTS = {
-    Arcade = Enum.Font.Arcade,
-    Code = Enum.Font.Code,
-    Fantasy = Enum.Font.Fantasy,
-    GothamBold = Enum.Font.GothamBold,
-    Roboto = Enum.Font.Roboto,
-}
-local currentFont = "GothamBold"
-local function getFont() return FONTS[currentFont] or Enum.Font.GothamBold end
+local function getFont() return Enum.Font.GothamBold end
 
--- ==== Загрузка шансов аур ====
+-- ==== Auras ====
 local auraChances = {}
 task.spawn(function()
-    local ok, data = pcall(function()
-        return require(game:GetService("ReplicatedStorage").Data.Auras)
-    end)
+    local ok, data = pcall(function() return require(RS.Data.Auras) end)
     if ok and data and data.Auras then
         for name, info in pairs(data.Auras) do
-            if type(info) == "table" and info.Chance then
-                auraChances[name] = info.Chance
-            end
+            if type(info) == "table" and info.Chance then auraChances[name] = info.Chance end
         end
     end
 end)
@@ -117,15 +118,15 @@ screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = pgui
 
--- ===== HUD (FPS/PING/Time) =====
+-- ==== HUD (draggable + clamp) ====
 local hud = Instance.new("Frame")
 hud.Name = "FerzHUD"
-hud.Size = UDim2.new(0, 150, 0, 68)
-hud.Position = UDim2.new(0, 12, 0, 4)
-hud.BackgroundColor3 = Color3.fromRGB(8, 7, 14)
-hud.BackgroundTransparency = 0.55
+hud.Size = UDim2.new(0, 110, 0, 62)
+hud.Position = UDim2.new(0, 8, 0, 4)
+hud.BackgroundColor3 = Color3.fromRGB(15, 8, 22)
+hud.BackgroundTransparency = 0.35
 hud.BorderSizePixel = 0
-hud.Active = false
+hud.Active = true
 hud.Parent = screenGui
 Instance.new("UICorner", hud).CornerRadius = UDim.new(0, 8)
 
@@ -139,47 +140,115 @@ local hudLayout = Instance.new("UIListLayout")
 hudLayout.Padding = UDim.new(0, 2)
 hudLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 hudLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-hudLayout.SortOrder = Enum.SortOrder.LayoutOrder
 hudLayout.Parent = hud
 
 local function makeHudLabel(order, text)
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -8, 0, 15)
+    lbl.Size = UDim2.new(1, -6, 0, 14)
     lbl.BackgroundTransparency = 1
     lbl.Text = text
     lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
     lbl.Font = Enum.Font.Code
-    lbl.TextSize = 11
-    lbl.TextXAlignment = Enum.TextXAlignment.Center
+    lbl.TextSize = 10
     lbl.LayoutOrder = order
     lbl.Parent = hud
     return lbl
 end
+local fpsLabel = makeHudLabel(1, "FPS: --")
+local pingLabel = makeHudLabel(2, "PING: --ms")
+local timeLabel = makeHudLabel(3, "Time: 00:00")
 
-local fpsLabel   = makeHudLabel(1, "FPS: --")
-local pingLabel  = makeHudLabel(2, "PING: --ms")
-local timeLabel  = makeHudLabel(3, "Time: 00:00")
+-- drag
+local hudDragging, hudDragStart, hudStartPos = false, nil, nil
+hud.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        hudDragging = true
+        hudDragStart = input.Position
+        hudStartPos = hud.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                hudDragging = false
+            end
+        end)
+    end
+end)
+UIS.InputChanged:Connect(function(input)
+    if hudDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - hudDragStart
+        hud.Position = UDim2.new(
+            hudStartPos.X.Scale, hudStartPos.X.Offset + delta.X,
+            hudStartPos.Y.Scale, hudStartPos.Y.Offset + delta.Y
+        )
+    end
+end)
 
+local function clampHudToScreen()
+    local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    local pos = hud.Position
+    local x = pos.X.Offset
+    local y = pos.Y.Offset
+    local maxX = math.max(0, viewport.X - hud.Size.X.Offset)
+    local maxY = math.max(0, viewport.Y - hud.Size.Y.Offset)
+    x = math.clamp(x, 0, maxX)
+    y = math.clamp(y, 0, maxY)
+    if x ~= pos.X.Offset or y ~= pos.Y.Offset then
+        hud.Position = UDim2.new(0, x, 0, y)
+    end
+end
+RunService.RenderStepped:Connect(clampHudToScreen)
+
+-- RGB
 local rgbHue = 0
 RunService.RenderStepped:Connect(function(dt)
     rgbHue = (rgbHue + dt * 0.35) % 1
     local c = Color3.fromHSV(rgbHue, 1, 1)
     hudStroke.Color = c
     for i, lbl in ipairs({fpsLabel, pingLabel, timeLabel}) do
-        local hue = (rgbHue + i * 0.08) % 1
-        lbl.TextColor3 = Color3.fromHSV(hue, 1, 1)
+        lbl.TextColor3 = Color3.fromHSV((rgbHue + i * 0.08) % 1, 1, 1)
     end
 end)
 
--- ===== BEST STATS (справа сверху) =====
+-- FPS loop
+local fpsFrames, fpsAccum = 0, 0
+RunService.RenderStepped:Connect(function(dt)
+    fpsFrames = fpsFrames + 1
+    fpsAccum = fpsAccum + dt
+    if fpsAccum >= 0.5 then
+        fpsLabel.Text = "FPS: " .. math.floor(fpsFrames / fpsAccum)
+        fpsFrames, fpsAccum = 0, 0
+    end
+end)
+
+-- PING loop
+task.spawn(function()
+    while true do
+        local ping = 0
+        pcall(function()
+            local item = Stats.Network.ServerStatsItem["Data Ping"]
+            if item then ping = math.floor(item:GetValue()) end
+        end)
+        pingLabel.Text = "PING: " .. ping .. "ms"
+        task.wait(1)
+    end
+end)
+
+-- Time loop
+task.spawn(function()
+    while true do
+        local elapsed = tick() - cfg.sessionStart
+        timeLabel.Text = string.format("Time: %02d:%02d", math.floor(elapsed / 60), math.floor(elapsed % 60))
+        task.wait(1)
+    end
+end)
+
+-- ==== Best stats ====
 local bestFrame = Instance.new("Frame")
 bestFrame.Name = "FerzBestStats"
-bestFrame.Size = UDim2.new(0, 180, 0, 70)
-bestFrame.Position = UDim2.new(1, -190, 0, 8)
-bestFrame.BackgroundColor3 = Color3.fromRGB(8, 7, 14)
-bestFrame.BackgroundTransparency = 0.55
+bestFrame.Size = UDim2.new(0, 140, 0, 62)
+bestFrame.Position = UDim2.new(1, -150, 0, 8)
+bestFrame.BackgroundColor3 = Color3.fromRGB(15, 8, 22)
+bestFrame.BackgroundTransparency = 0.35
 bestFrame.BorderSizePixel = 0
-bestFrame.Active = false
 bestFrame.Parent = screenGui
 Instance.new("UICorner", bestFrame).CornerRadius = UDim.new(0, 8)
 
@@ -193,30 +262,30 @@ local bestLayout = Instance.new("UIListLayout")
 bestLayout.Padding = UDim.new(0, 2)
 bestLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 bestLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-bestLayout.SortOrder = Enum.SortOrder.LayoutOrder
 bestLayout.Parent = bestFrame
 
 local function makeBestLabel(order, text)
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -8, 0, 18)
+    lbl.Size = UDim2.new(1, -6, 0, 16)
     lbl.BackgroundTransparency = 1
     lbl.Text = text
     lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
     lbl.Font = Enum.Font.Code
-    lbl.TextSize = 11
-    lbl.TextXAlignment = Enum.TextXAlignment.Center
+    lbl.TextSize = 10
     lbl.LayoutOrder = order
     lbl.Parent = bestFrame
     return lbl
 end
-
-local bestAuraTop   = makeBestLabel(1, "Best Aura: —")
+local bestAuraTop = makeBestLabel(1, "Best Aura: —")
 local aurasOpenedTop = makeBestLabel(2, "Auras: 0")
 local eggsOpenedTop = makeBestLabel(3, "Eggs: 0")
 
-RunService.RenderStepped:Connect(function(dt)
+RunService.RenderStepped:Connect(function()
     local c = Color3.fromHSV(rgbHue, 1, 1)
     bestStroke.Color = c
+    for i, lbl in ipairs({bestAuraTop, aurasOpenedTop, eggsOpenedTop}) do
+        lbl.TextColor3 = Color3.fromHSV((rgbHue + i * 0.08) % 1, 1, 1)
+    end
 end)
 
 local function refreshBestStats()
@@ -231,76 +300,6 @@ local function refreshBestStats()
     eggsOpenedTop.Text = "Eggs: " .. cfg.eggsOpened
 end
 refreshBestStats()
-
-local fpsFrames, fpsAccum = 0, 0
-RunService.RenderStepped:Connect(function(dt)
-    fpsFrames = fpsFrames + 1
-    fpsAccum = fpsAccum + dt
-    if fpsAccum >= 0.5 then
-        fpsLabel.Text = "FPS: " .. math.floor(fpsFrames / fpsAccum)
-        fpsFrames, fpsAccum = 0, 0
-    end
-end)
-
-task.spawn(function()
-    while true do
-        local ping = 0
-        pcall(function()
-            local item = Stats.Network.ServerStatsItem["Data Ping"]
-            if item then ping = math.floor(item:GetValue()) end
-        end)
-        pingLabel.Text = "PING: " .. ping .. "ms"
-        task.wait(1)
-    end
-end)
-
-task.spawn(function()
-    while true do
-        local elapsed = tick() - cfg.sessionStart
-        timeLabel.Text = string.format("Time: %02d:%02d", math.floor(elapsed / 60), math.floor(elapsed % 60))
-        task.wait(1)
-    end
-end)
-
--- Toast
-local toastHolder = Instance.new("Frame")
-toastHolder.Name = "ToastHolder"
-toastHolder.Size = UDim2.new(0, 200, 1, -40)
-toastHolder.Position = UDim2.new(1, -210, 0, 20)
-toastHolder.BackgroundTransparency = 1
-toastHolder.Parent = screenGui
-
-local toastLayout = Instance.new("UIListLayout")
-toastLayout.Padding = UDim.new(0, 6)
-toastLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
-toastLayout.SortOrder = Enum.SortOrder.LayoutOrder
-toastLayout.Parent = toastHolder
-
-local function showToast(text, color)
-    local toast = Instance.new("Frame")
-    toast.Size = UDim2.new(1, 0, 0, 26)
-    toast.BackgroundColor3 = color or Color3.fromRGB(40, 30, 70)
-    toast.BackgroundTransparency = 0.1
-    toast.BorderSizePixel = 0
-    toast.Parent = toastHolder
-    Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 8)
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = THEME.accent
-    stroke.Thickness = 1.5
-    stroke.Transparency = 0.3
-    stroke.Parent = toast
-    local label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, -10, 1, 0)
-    label.Position = UDim2.new(0, 5, 0, 0)
-    label.BackgroundTransparency = 1
-    label.Text = text
-    label.TextColor3 = Color3.fromRGB(255, 255, 255)
-    label.Font = getFont()
-    label.TextSize = 10
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    label.Parent = toast
-    task.delay(2.5, function() toast:Destroy() end)
-end
 
 local function makeDraggable(guiObject, dragHandle)
     dragHandle = dragHandle or guiObject
@@ -326,355 +325,359 @@ local function makeDraggable(guiObject, dragHandle)
     end)
 end
 
--- Панель
+-- Toggle button
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Name = "FerzOpenBtn"
+toggleBtn.Size = UDim2.new(0, 42, 0, 42)
+toggleBtn.Position = UDim2.new(1, -210, 0, -10)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+toggleBtn.BackgroundTransparency = 1
+toggleBtn.Text = "F"
+toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 24
+toggleBtn.BorderSizePixel = 0
+toggleBtn.AutoButtonColor = false
+toggleBtn.Parent = screenGui
+
+RunService.RenderStepped:Connect(function()
+    toggleBtn.TextColor3 = Color3.fromHSV(rgbHue, 1, 1)
+end)
+
+-- Panel
 local panel = Instance.new("Frame")
 panel.Name = "Panel"
-panel.Size = UDim2.new(0, 380, 0, 250)
-panel.Position = UDim2.new(0.5, -190, 0.5, -125)
-panel.BackgroundColor3 = Color3.fromRGB(14, 12, 24)
-panel.BackgroundTransparency = 0.04
+panel.Size = UDim2.new(0, 410, 0, 300)
+panel.Position = UDim2.new(0.5, -205, 0.5, -150)
+panel.BackgroundColor3 = THEME.bg
+panel.BackgroundTransparency = 0.08
 panel.BorderSizePixel = 0
-panel.Active = true
+panel.Visible = false
 panel.Parent = screenGui
-Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 16)
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
 
 local panelStroke = Instance.new("UIStroke")
 panelStroke.Color = THEME.accent
-panelStroke.Thickness = 2
-panelStroke.Transparency = 0.15
+panelStroke.Thickness = 1.5
+panelStroke.Transparency = 0.2
 panelStroke.Parent = panel
-
-local panelGlow = Instance.new("UIStroke")
-panelGlow.Color = Color3.fromRGB(120, 80, 220)
-panelGlow.Thickness = 4
-panelGlow.Transparency = 0.7
-panelGlow.Parent = panel
-
-local panelGrad = Instance.new("UIGradient")
-panelGrad.Color = ColorSequence.new{
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(22, 18, 38)),
-    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(14, 12, 24)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(8, 6, 16)),
-}
-panelGrad.Rotation = 90
-panelGrad.Parent = panel
-
--- ===== RGB для всей панели =====
-local strokeHue = 0
-task.spawn(function()
-    while true do
-        task.wait(0.1)
-        strokeHue = (strokeHue + 0.01) % 1
-        local color = Color3.fromHSV(strokeHue, 1, 1)
-        panelStroke.Color = color
-        panelGlow.Color = color
-        if headerTitle then headerTitle.TextColor3 = color end
-        panel.BackgroundColor3 = Color3.fromHSV(strokeHue, 0.25, 0.12)
-        for _, tab in pairs(tabButtons) do
-            local s = tab:FindFirstChildOfClass("UIStroke")
-            if s then s.Color = color end
-            if tab == tabButtons[activeTab] then
-                tab.BackgroundColor3 = Color3.fromHSV(strokeHue, 0.6, 0.4)
-            end
-        end
-        for _, btn in ipairs(mainContent:GetDescendants()) do
-            if btn:IsA("TextButton") then
-                local s = btn:FindFirstChildOfClass("UIStroke")
-                if s then s.Color = color end
-            end
-        end
-    end
-end)
-
--- Частицы
-local particles = Instance.new("ParticleEmitter")
-particles.Texture = "rbxassetid://243660364"
-particles.Size = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.25), NumberSequenceKeypoint.new(1, 0)})
-particles.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(1, 1)})
-particles.Lifetime = NumberRange.new(1.5, 2.5)
-particles.Rate = 12
-particles.Speed = NumberRange.new(6, 12)
-particles.SpreadAngle = Vector2.new(180, 180)
-particles.Color = ColorSequence.new(Color3.fromRGB(180, 120, 255))
-particles.Parent = panel
 
 local header = Instance.new("Frame")
 header.Name = "Header"
-header.Size = UDim2.new(1, 0, 0, 30)
-header.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
+header.Size = UDim2.new(1, 0, 0, 34)
+header.BackgroundColor3 = THEME.bgHeader
+header.BackgroundTransparency = 0.05
 header.BorderSizePixel = 0
 header.Parent = panel
-Instance.new("UICorner", header).CornerRadius = UDim.new(0, 14)
+Instance.new("UICorner", header).CornerRadius = UDim.new(0, 12)
+
+local headerF = Instance.new("TextLabel")
+headerF.Size = UDim2.new(0, 26, 0, 26)
+headerF.Position = UDim2.new(0, 8, 0, 4)
+headerF.BackgroundColor3 = THEME.accent
+headerF.BackgroundTransparency = 0.15
+headerF.Text = "F"
+headerF.TextColor3 = Color3.fromRGB(255, 255, 255)
+headerF.Font = Enum.Font.GothamBold
+headerF.TextSize = 17
+headerF.Parent = header
+Instance.new("UICorner", headerF).CornerRadius = UDim.new(0, 8)
+local headerFStroke = Instance.new("UIStroke")
+headerFStroke.Color = THEME.accent2
+headerFStroke.Thickness = 1.5
+headerFStroke.Transparency = 0.2
+headerFStroke.Parent = headerF
 
 local headerTitle = Instance.new("TextLabel")
-headerTitle.Size = UDim2.new(1, -40, 1, 0)
-headerTitle.Position = UDim2.new(0, 10, 0, 0)
+headerTitle.Size = UDim2.new(1, -100, 1, 0)
+headerTitle.Position = UDim2.new(0, 40, 0, 0)
 headerTitle.BackgroundTransparency = 1
-headerTitle.Text = "★ FERZ_SOLO PANEL"
+headerTitle.Text = "F E R Z _ S O L O"
 headerTitle.TextColor3 = THEME.accent
-headerTitle.Font = getFont()
-headerTitle.TextSize = 14
+headerTitle.Font = Enum.Font.GothamBold
+headerTitle.TextSize = 13
 headerTitle.TextXAlignment = Enum.TextXAlignment.Left
 headerTitle.Parent = header
 
-local collapseBtn = Instance.new("TextButton")
-collapseBtn.Size = UDim2.new(0, 26, 0, 26)
-collapseBtn.Position = UDim2.new(1, -32, 0, 2)
-collapseBtn.BackgroundColor3 = Color3.fromRGB(50, 40, 80)
-collapseBtn.Text = "−"
-collapseBtn.TextColor3 = THEME.accent
-collapseBtn.Font = getFont()
-collapseBtn.TextSize = 16
-collapseBtn.BorderSizePixel = 0
-collapseBtn.AutoButtonColor = false
-collapseBtn.Parent = header
-Instance.new("UICorner", collapseBtn).CornerRadius = UDim.new(0, 6)
+local headerUnderline = Instance.new("Frame")
+headerUnderline.Size = UDim2.new(0, 110, 0, 2)
+headerUnderline.Position = UDim2.new(0, 40, 1, -5)
+headerUnderline.BackgroundColor3 = THEME.accent2
+headerUnderline.BorderSizePixel = 0
+headerUnderline.Parent = header
 
--- Tabs
-local tabBar = Instance.new("Frame")
-tabBar.Size = UDim2.new(1, -16, 0, 24)
-tabBar.Position = UDim2.new(0, 8, 0, 34)
-tabBar.BackgroundTransparency = 1
-tabBar.Parent = panel
+-- Сворачивание убрано (closeBtn удалён)
+
+local sidebar = Instance.new("Frame")
+sidebar.Name = "Sidebar"
+sidebar.Size = UDim2.new(0, 78, 1, -44)
+sidebar.Position = UDim2.new(0, 10, 0, 40)
+sidebar.BackgroundColor3 = THEME.bgSidebar
+sidebar.BackgroundTransparency = 0.05
+sidebar.BorderSizePixel = 0
+sidebar.Parent = panel
+Instance.new("UICorner", sidebar).CornerRadius = UDim.new(0, 8)
+
+local sideLayout = Instance.new("UIListLayout")
+sideLayout.Padding = UDim.new(0, 4)
+sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
+sideLayout.Parent = sidebar
+
+-- ==== ЛОГОТИП (прозрачный круг с видимой обводкой) ====
+local YOUR_USER_ID = 3705446785
+
+local sideLogo = Instance.new("Frame")
+sideLogo.Size = UDim2.new(0, 34, 0, 34)
+sideLogo.Position = UDim2.new(0, 5, 0, 2)
+sideLogo.BackgroundColor3 = THEME.bgSidebar
+sideLogo.BackgroundTransparency = 1
+sideLogo.BorderSizePixel = 0
+sideLogo.Parent = sidebar
+Instance.new("UICorner", sideLogo).CornerRadius = UDim.new(0, 17)
+sideLogo.LayoutOrder = 0
+
+local sideLogoImg = Instance.new("ImageLabel")
+sideLogoImg.Size = UDim2.new(1, -4, 1, -4)
+sideLogoImg.Position = UDim2.new(0, 2, 0, 2)
+sideLogoImg.BackgroundTransparency = 1
+sideLogoImg.ScaleType = Enum.ScaleType.Crop
+sideLogoImg.Parent = sideLogo
+Instance.new("UICorner", sideLogoImg).CornerRadius = UDim.new(0, 15)
+
+local sideLogoFallback = Instance.new("TextLabel")
+sideLogoFallback.Size = UDim2.new(1, 0, 1, 0)
+sideLogoFallback.BackgroundTransparency = 1
+sideLogoFallback.Text = "F"
+sideLogoFallback.TextColor3 = Color3.fromRGB(255, 255, 255)
+sideLogoFallback.Font = getFont()
+sideLogoFallback.TextSize = 15
+sideLogoFallback.Visible = true
+sideLogoFallback.Parent = sideLogo
+
+task.spawn(function()
+    local ok, content = pcall(function()
+        return Players:GetUserThumbnailAsync(YOUR_USER_ID, Enum.ThumbnailType.AvatarHeadShot, Enum.ThumbnailSize.Size420x420)
+    end)
+    if ok and content then
+        sideLogoImg.Image = content
+        sideLogoFallback.Visible = false
+    end
+end)
+
+local sideLogoStroke = Instance.new("UIStroke")
+sideLogoStroke.Color = THEME.accent2
+sideLogoStroke.Thickness = 2
+sideLogoStroke.Transparency = 0
+sideLogoStroke.Parent = sideLogo
+
+RunService.RenderStepped:Connect(function()
+    sideLogoStroke.Color = Color3.fromHSV(rgbHue, 1, 1)
+end)
+
+-- ==== CONTENT ====
+local contentHolder = Instance.new("Frame")
+contentHolder.Size = UDim2.new(1, -98, 1, -44)
+contentHolder.Position = UDim2.new(0, 94, 0, 40)
+contentHolder.BackgroundColor3 = THEME.bgSidebar
+contentHolder.BackgroundTransparency = 0.05
+contentHolder.BorderSizePixel = 0
+contentHolder.Parent = panel
+Instance.new("UICorner", contentHolder).CornerRadius = UDim.new(0, 8)
 
 local tabButtons = {}
-local activeTab = "main"
+local function makeSidebarTab(labelText, icon, name, order)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -10, 0, 28)
+    btn.Position = UDim2.new(0, 5, 0, 6)
+    btn.BackgroundColor3 = THEME.bgSidebar
+    btn.Text = "  " .. icon .. "  " .. labelText
+    btn.TextColor3 = THEME.text
+    btn.Font = getFont()
+    btn.TextSize = 10
+    btn.TextXAlignment = Enum.TextXAlignment.Left
+    btn.BorderSizePixel = 0
+    btn.AutoButtonColor = false
+    btn.LayoutOrder = order
+    btn.Parent = sidebar
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    tabButtons[name] = btn
+    return btn
+end
 
+local tabMain = makeSidebarTab("Main", "🏠", "main", 1)
+local tabEgg = makeSidebarTab("Eggs", "🥚", "egg", 2)
+local tabEvent = makeSidebarTab("Event", "🎁", "event", 3)
+local tabLog = makeSidebarTab("Log", "📜", "log", 4)
+local tabOpt = makeSidebarTab("Optimize", "⚙", "opt", 5)
+local tabCredits = makeSidebarTab("Credits", "💎", "credits", 6)
+
+local activeTab = "main"
 local function setTabActive(name)
     activeTab = name
     for n, btn in pairs(tabButtons) do
         if n == name then
-            btn.BackgroundColor3 = THEME.accent2
+            btn.BackgroundColor3 = THEME.accent
+            btn.BackgroundTransparency = 0.1
             btn.TextColor3 = Color3.fromRGB(255, 255, 255)
         else
-            btn.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-            btn.TextColor3 = THEME.textDim
+            btn.BackgroundColor3 = THEME.bgSidebar
+            btn.BackgroundTransparency = 0.1
+            btn.TextColor3 = THEME.text
         end
     end
 end
 
-local function makeTab(labelText, name, order)
-    local tab = Instance.new("TextButton")
-    tab.Size = UDim2.new(0, 88, 0, 24)
-    tab.Position = UDim2.new(0, (order - 1) * 90, 0, 0)
-    tab.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-    tab.Text = labelText
-    tab.TextColor3 = THEME.textDim
-    tab.Font = getFont()
-    tab.TextSize = 10
-    tab.BorderSizePixel = 0
-    tab.AutoButtonColor = false
-    tab.Parent = tabBar
-    Instance.new("UICorner", tab).CornerRadius = UDim.new(0, 6)
-    local s = Instance.new("UIStroke")
-    s.Color = THEME.accent
-    s.Thickness = 1
-    s.Transparency = 0.6
-    s.Parent = tab
-    tabButtons[name] = tab
-    return tab
+local function makeContentTitle(parent, text)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -20, 0, 26)
+    lbl.Position = UDim2.new(0, 10, 0, 6)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = THEME.text
+    lbl.Font = getFont()
+    lbl.TextSize = 15
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = parent
+    return lbl
 end
 
-local tabMain = makeTab("⚡ Main", "main", 1)
-local tabLog = makeTab("📜 Log", "log", 2)
-local tabOpt = makeTab("⚙ Optimize", "opt", 3)
-local tabEgg = makeTab("🥚 Eggs", "egg", 4)
-
--- Main
+-- MAIN
 local mainContent = Instance.new("Frame")
-mainContent.Size = UDim2.new(1, -16, 1, -66)
-mainContent.Position = UDim2.new(0, 8, 0, 62)
+mainContent.Size = UDim2.new(1, 0, 1, 0)
 mainContent.BackgroundTransparency = 1
-mainContent.Parent = panel
+mainContent.Parent = contentHolder
+makeContentTitle(mainContent, "Main")
 
-local function makeIntervalRow(labelText, key, yPos)
+local function makeIntervalRow(parent, labelText, key, yPos, minV, maxV)
+    minV = minV or 0.01
+    maxV = maxV or 10
     local lbl = Instance.new("TextLabel")
     lbl.Size = UDim2.new(1, 0, 0, 16)
-    lbl.Position = UDim2.new(0, 0, 0, yPos)
+    lbl.Position = UDim2.new(0, 10, 0, yPos)
     lbl.BackgroundTransparency = 1
     lbl.Text = string.format("%s: %.2f sec", labelText, cfg[key])
     lbl.TextColor3 = THEME.text
     lbl.Font = getFont()
-    lbl.TextSize = 11
+    lbl.TextSize = 10
     lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = mainContent
+    lbl.Parent = parent
 
     local minus = Instance.new("TextButton")
-    minus.Size = UDim2.new(0, 36, 0, 22)
-    minus.Position = UDim2.new(0, 0, 0, yPos + 18)
-    minus.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
+    minus.Size = UDim2.new(0, 28, 0, 18)
+    minus.Position = UDim2.new(0, 10, 0, yPos + 18)
+    minus.BackgroundColor3 = THEME.bgCard
+    minus.BackgroundTransparency = 0.1
     minus.Text = "−"
     minus.TextColor3 = THEME.accent
     minus.Font = getFont()
-    minus.TextSize = 14
+    minus.TextSize = 12
     minus.BorderSizePixel = 0
-    minus.Parent = mainContent
-    Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 6)
+    minus.AutoButtonColor = false
+    minus.Parent = parent
+    Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 5)
 
     local plus = Instance.new("TextButton")
-    plus.Size = UDim2.new(0, 36, 0, 22)
+    plus.Size = UDim2.new(0, 28, 0, 18)
     plus.Position = UDim2.new(0, 42, 0, yPos + 18)
-    plus.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
+    plus.BackgroundColor3 = THEME.bgCard
+    plus.BackgroundTransparency = 0.1
     plus.Text = "+"
     plus.TextColor3 = THEME.accent
     plus.Font = getFont()
-    plus.TextSize = 14
+    plus.TextSize = 12
     plus.BorderSizePixel = 0
-    plus.Parent = mainContent
-    Instance.new("UICorner", plus).CornerRadius = UDim.new(0, 6)
+    plus.AutoButtonColor = false
+    plus.Parent = parent
+    Instance.new("UICorner", plus).CornerRadius = UDim.new(0, 5)
 
     local function refresh()
         lbl.Text = string.format("%s: %.2f sec", labelText, cfg[key])
     end
     minus.MouseButton1Click:Connect(function()
-        cfg[key] = math.max(0.01, cfg[key] - 0.01)
+        cfg[key] = math.max(minV, cfg[key] - 0.01)
         refresh()
     end)
     plus.MouseButton1Click:Connect(function()
-        cfg[key] = math.min(10, cfg[key] + 0.01)
+        cfg[key] = math.min(maxV, cfg[key] + 0.01)
         refresh()
     end)
     refresh()
 end
 
-makeIntervalRow("Click interval", "intervalClick", 0)
-makeIntervalRow("Roll interval", "intervalRoll", 46)
+makeIntervalRow(mainContent, "Click interval", "intervalClick", 40)
+makeIntervalRow(mainContent, "Roll interval", "intervalRoll", 84)
 
--- addLog
-local logs = {}
-local logCounter = 0
-local logContent
-
-local function addLog(text, color)
-    local t = os.date("%H:%M:%S")
-    local line = string.format("[%s] %s", t, text)
-    table.insert(logs, 1, {text = line, color = color or THEME.text})
-    if #logs > 60 then table.remove(logs) end
-
-    for _, c in ipairs(logContent:GetChildren()) do
-        if c:IsA("TextLabel") then c:Destroy() end
-    end
-    logCounter = 0
-    for _, entry in ipairs(logs) do
-        logCounter = logCounter + 1
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -4, 0, 14)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = entry.text
-        lbl.TextColor3 = entry.color
-        lbl.Font = getFont()
-        lbl.TextSize = 10
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.LayoutOrder = logCounter
-        lbl.Parent = logContent
-    end
-    logContent.CanvasPosition = Vector2.new(0, 0)
-end
-
--- Toggle-кнопки
-local toggleButtons = {}
-
-local function makeToggleButton(parent, labelText, key, xPos, yPos, width, onChanged)
+local toggleRefs = {}
+local function makeToggle(parent, label, key, x, y, w)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0, width, 0, 24)
-    btn.Position = UDim2.new(0, xPos, 0, yPos)
-    btn.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Size = UDim2.new(0, w, 0, 24)
+    btn.Position = UDim2.new(0, x, 0, y)
+    btn.BackgroundColor3 = THEME.bgCard
+    btn.BackgroundTransparency = 0.1
+    btn.Text = label .. ": " .. (cfg[key] and "ON" or "OFF")
+    btn.TextColor3 = THEME.text
     btn.Font = getFont()
-    btn.TextSize = 10
+    btn.TextSize = 9
     btn.BorderSizePixel = 0
     btn.AutoButtonColor = false
     btn.Parent = parent
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = THEME.accent
-    stroke.Thickness = 1
-    stroke.Transparency = 0.6
-    stroke.Parent = btn
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
     local function refresh()
-        btn.Text = labelText .. ": " .. (cfg[key] and "ON" or "OFF")
-        if cfg[key] then
-            btn.BackgroundColor3 = Color3.fromRGB(50, 120, 70)
-            stroke.Color = Color3.fromRGB(100, 220, 130)
-        else
-            btn.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-            stroke.Color = THEME.accent
-        end
+        btn.Text = label .. ": " .. (cfg[key] and "ON" or "OFF")
+        btn.BackgroundColor3 = cfg[key] and THEME.accent or THEME.bgCard
+        btn.BackgroundTransparency = 0.1
+        btn.TextColor3 = cfg[key] and Color3.fromRGB(255, 255, 255) or THEME.text
     end
     btn.MouseButton1Click:Connect(function()
         cfg[key] = not cfg[key]
         refresh()
-        if onChanged then onChanged(cfg[key]) end
     end)
     refresh()
-    table.insert(toggleButtons, {key = key, refresh = refresh, btn = btn})
+    toggleRefs[key] = refresh
     return btn
 end
 
-makeToggleButton(mainContent, "⚡ Auto onClick", "onClick", 0, 100, 175)
-makeToggleButton(mainContent, "🎲 Auto Roll", "roll", 181, 100, 175)
+makeToggle(mainContent, "Auto onClick", "onClick", 10, 130, 125)
+makeToggle(mainContent, "Auto Roll", "roll", 140, 130, 125)
 
 local stopBtn = Instance.new("TextButton")
-stopBtn.Size = UDim2.new(1, 0, 0, 30)
-stopBtn.Position = UDim2.new(0, 0, 0, 138)
-stopBtn.BackgroundColor3 = Color3.fromRGB(160, 40, 40)
+stopBtn.Size = UDim2.new(1, -20, 0, 24)
+stopBtn.Position = UDim2.new(0, 10, 0, 164)
+stopBtn.BackgroundColor3 = Color3.fromRGB(220, 70, 70)
+stopBtn.BackgroundTransparency = 0.1
 stopBtn.Text = "⛔ STOP ALL"
 stopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 stopBtn.Font = getFont()
-stopBtn.TextSize = 12
+stopBtn.TextSize = 10
 stopBtn.BorderSizePixel = 0
 stopBtn.AutoButtonColor = false
 stopBtn.Parent = mainContent
-Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 8)
-local stopStroke = Instance.new("UIStroke")
-stopStroke.Color = Color3.fromRGB(255, 90, 90)
-stopStroke.Thickness = 1.5
-stopStroke.Parent = stopBtn
-
-local function resetMainToggles()
-    for _, info in ipairs(toggleButtons) do
-        if info.key == "onClick" or info.key == "roll" then
-            cfg[info.key] = false
-            if info.refresh then info.refresh() end
-        end
-    end
-end
+Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 6)
 
 stopBtn.MouseButton1Click:Connect(function()
-    resetMainToggles()
-    addLog("⛔ STOP ALL", THEME.err)
+    cfg.onClick = false
+    cfg.roll = false
+    cfg.autoHatch = false
+    cfg.autoGifts = false
+    cfg.autoSanta = false
+    cfg.autoKrampus = false
+    if toggleRefs.onClick then toggleRefs.onClick() end
+    if toggleRefs.roll then toggleRefs.roll() end
+    if refreshAutoHatchBtn then refreshAutoHatchBtn() end
+    if refreshGiftsBtn then refreshGiftsBtn() end
+    if refreshSantaBtn then refreshSantaBtn() end
+    if refreshKrampusBtn then refreshKrampusBtn() end
 end)
 
--- Log
-logContent = Instance.new("ScrollingFrame")
-logContent.Size = UDim2.new(1, -16, 1, -66)
-logContent.Position = UDim2.new(0, 8, 0, 62)
-logContent.BackgroundTransparency = 1
-logContent.BorderSizePixel = 0
-logContent.ScrollBarThickness = 3
-logContent.ScrollBarImageColor3 = THEME.accent
-logContent.CanvasSize = UDim2.new(0, 0, 0, 0)
-logContent.AutomaticCanvasSize = Enum.AutomaticSize.Y
-logContent.Visible = false
-logContent.Parent = panel
-
-local logLayout = Instance.new("UIListLayout")
-logLayout.Padding = UDim.new(0, 2)
-logLayout.SortOrder = Enum.SortOrder.LayoutOrder
-logLayout.Parent = logContent
-
--- ===== OPTIMIZE =====
+-- OPTIMIZE
 local optContent = Instance.new("Frame")
-optContent.Size = UDim2.new(1, -16, 1, -66)
-optContent.Position = UDim2.new(0, 8, 0, 62)
-optContent.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
-optContent.BackgroundTransparency = 0.25
+optContent.Size = UDim2.new(1, 0, 1, 0)
+optContent.BackgroundTransparency = 1
 optContent.Visible = false
-optContent.Parent = panel
-Instance.new("UICorner", optContent).CornerRadius = UDim.new(0, 8)
+optContent.Parent = contentHolder
+makeContentTitle(optContent, "Optimize")
 
 local saved = { lighting = {}, parts = {}, effects = {}, textures = {}, quality = nil }
-
 local function applyLowGraphics(on)
     if on then
         saved.lighting = {
@@ -792,12 +795,13 @@ local function applyQualityLow(on)
     end
 end
 
-local maxFpsBtn, maxFpsStroke
+local maxFpsBtn
 local function refreshMaxFpsBtn()
     if not maxFpsBtn then return end
     maxFpsBtn.Text = "🔥 Max FPS: " .. (cfg.maxFps and "ON" or "OFF")
-    maxFpsBtn.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-    maxFpsStroke.Color = THEME.accent
+    maxFpsBtn.BackgroundColor3 = cfg.maxFps and THEME.accent or THEME.bgCard
+    maxFpsBtn.BackgroundTransparency = 0.1
+    maxFpsBtn.TextColor3 = cfg.maxFps and Color3.fromRGB(255, 255, 255) or THEME.text
 end
 
 local function setMaxFps(on)
@@ -809,7 +813,6 @@ local function setMaxFps(on)
         scanAndToggleTextures(true)
         scanAndToggleOthersFX(true)
         applyQualityLow(true)
-        addLog("🔥 Max FPS: ON", THEME.ok)
     else
         applyLowGraphics(false)
         scanAndToggleEffects(false)
@@ -817,58 +820,51 @@ local function setMaxFps(on)
         scanAndToggleTextures(false)
         scanAndToggleOthersFX(false)
         applyQualityLow(false)
-        addLog("🔥 Max FPS: OFF", THEME.err)
     end
     refreshMaxFpsBtn()
 end
 
 maxFpsBtn = Instance.new("TextButton")
-maxFpsBtn.Size = UDim2.new(1, 0, 0, 34)
-maxFpsBtn.Position = UDim2.new(0, 0, 0, 0)
-maxFpsBtn.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
+maxFpsBtn.Size = UDim2.new(1, -20, 0, 26)
+maxFpsBtn.Position = UDim2.new(0, 10, 0, 40)
+maxFpsBtn.BackgroundColor3 = THEME.bgCard
+maxFpsBtn.BackgroundTransparency = 0.1
 maxFpsBtn.Text = "🔥 Max FPS: OFF"
-maxFpsBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+maxFpsBtn.TextColor3 = THEME.text
 maxFpsBtn.Font = getFont()
-maxFpsBtn.TextSize = 13
+maxFpsBtn.TextSize = 10
 maxFpsBtn.BorderSizePixel = 0
 maxFpsBtn.AutoButtonColor = false
 maxFpsBtn.Parent = optContent
-Instance.new("UICorner", maxFpsBtn).CornerRadius = UDim.new(0, 8)
-maxFpsStroke = Instance.new("UIStroke")
-maxFpsStroke.Color = THEME.accent
-maxFpsStroke.Thickness = 1.5
-maxFpsStroke.Transparency = 0.3
-maxFpsStroke.Parent = maxFpsBtn
+Instance.new("UICorner", maxFpsBtn).CornerRadius = UDim.new(0, 6)
 
 maxFpsBtn.MouseButton1Click:Connect(function()
     setMaxFps(not cfg.maxFps)
 end)
 
--- Anti-AFK
-local antiAfkBtn = Instance.new("TextButton")
-antiAfkBtn.Size = UDim2.new(1, 0, 0, 34)
-antiAfkBtn.Position = UDim2.new(0, 0, 0, 40)
-antiAfkBtn.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
+local antiAfkBtn
+local antiAfkConn = nil
+local function refreshAntiAfkBtn()
+    if not antiAfkBtn then return end
+    antiAfkBtn.Text = "🛡 Anti-AFK: " .. (cfg.antiAfk and "ON" or "OFF")
+    antiAfkBtn.BackgroundColor3 = cfg.antiAfk and THEME.accent or THEME.bgCard
+    antiAfkBtn.BackgroundTransparency = 0.1
+    antiAfkBtn.TextColor3 = cfg.antiAfk and Color3.fromRGB(255, 255, 255) or THEME.text
+end
+
+antiAfkBtn = Instance.new("TextButton")
+antiAfkBtn.Size = UDim2.new(1, -20, 0, 26)
+antiAfkBtn.Position = UDim2.new(0, 10, 0, 74)
+antiAfkBtn.BackgroundColor3 = THEME.bgCard
+antiAfkBtn.BackgroundTransparency = 0.1
 antiAfkBtn.Text = "🛡 Anti-AFK: OFF"
-antiAfkBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+antiAfkBtn.TextColor3 = THEME.text
 antiAfkBtn.Font = getFont()
-antiAfkBtn.TextSize = 13
+antiAfkBtn.TextSize = 10
 antiAfkBtn.BorderSizePixel = 0
 antiAfkBtn.AutoButtonColor = false
 antiAfkBtn.Parent = optContent
-Instance.new("UICorner", antiAfkBtn).CornerRadius = UDim.new(0, 8)
-local antiAfkStroke = Instance.new("UIStroke")
-antiAfkStroke.Color = THEME.accent
-antiAfkStroke.Thickness = 1.5
-antiAfkStroke.Transparency = 0.3
-antiAfkStroke.Parent = antiAfkBtn
-
-local antiAfkConn = nil
-local function refreshAntiAfkBtn()
-    antiAfkBtn.Text = "🛡 Anti-AFK: " .. (cfg.antiAfk and "ON" or "OFF")
-    antiAfkBtn.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-    antiAfkStroke.Color = THEME.accent
-end
+Instance.new("UICorner", antiAfkBtn).CornerRadius = UDim.new(0, 6)
 
 antiAfkBtn.MouseButton1Click:Connect(function()
     cfg.antiAfk = not cfg.antiAfk
@@ -878,29 +874,24 @@ antiAfkBtn.MouseButton1Click:Connect(function()
             VirtualUser:CaptureController()
             VirtualUser:ClickButton2(Vector2.new())
         end)
-        addLog("🛡 Anti-AFK: ON", THEME.ok)
     else
         if antiAfkConn then antiAfkConn:Disconnect(); antiAfkConn = nil end
-        addLog("🛡 Anti-AFK: OFF", THEME.err)
     end
 end)
 
 local restoreBtn = Instance.new("TextButton")
-restoreBtn.Size = UDim2.new(1, 0, 0, 30)
-restoreBtn.Position = UDim2.new(0, 0, 0, 82)
+restoreBtn.Size = UDim2.new(1, -20, 0, 26)
+restoreBtn.Position = UDim2.new(0, 10, 0, 108)
 restoreBtn.BackgroundColor3 = Color3.fromRGB(160, 120, 40)
+restoreBtn.BackgroundTransparency = 0.1
 restoreBtn.Text = "♻ Restore All"
 restoreBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 restoreBtn.Font = getFont()
-restoreBtn.TextSize = 12
+restoreBtn.TextSize = 10
 restoreBtn.BorderSizePixel = 0
 restoreBtn.AutoButtonColor = false
 restoreBtn.Parent = optContent
-Instance.new("UICorner", restoreBtn).CornerRadius = UDim.new(0, 8)
-local restoreStroke = Instance.new("UIStroke")
-restoreStroke.Color = Color3.fromRGB(255, 200, 90)
-restoreStroke.Thickness = 1.5
-restoreStroke.Parent = restoreBtn
+Instance.new("UICorner", restoreBtn).CornerRadius = UDim.new(0, 6)
 
 restoreBtn.MouseButton1Click:Connect(function()
     cfg.maxFps = false
@@ -914,31 +905,57 @@ restoreBtn.MouseButton1Click:Connect(function()
     scanAndToggleTextures(false)
     scanAndToggleOthersFX(false)
     applyQualityLow(false)
-    addLog("♻ Restore All", THEME.ok)
 end)
 
--- ===== EGGS =====
+-- EGGS
 local eggContent = Instance.new("Frame")
-eggContent.Size = UDim2.new(1, -16, 1, -66)
-eggContent.Position = UDim2.new(0, 8, 0, 62)
-eggContent.BackgroundColor3 = Color3.fromRGB(10, 8, 16)
-eggContent.BackgroundTransparency = 0.25
+eggContent.Size = UDim2.new(1, 0, 1, 0)
+eggContent.BackgroundTransparency = 1
 eggContent.Visible = false
-eggContent.Parent = panel
-Instance.new("UICorner", eggContent).CornerRadius = UDim.new(0, 8)
+eggContent.Parent = contentHolder
+makeContentTitle(eggContent, "Eggs")
 
 local eggCounter = Instance.new("TextLabel")
-eggCounter.Size = UDim2.new(1, 0, 0, 20)
-eggCounter.Position = UDim2.new(0, 0, 0, 0)
+eggCounter.Size = UDim2.new(0, 100, 0, 20)
+eggCounter.Position = UDim2.new(1, -110, 0, 6)
 eggCounter.BackgroundTransparency = 1
 eggCounter.Text = "Eggs: 0"
 eggCounter.TextColor3 = THEME.accent
 eggCounter.Font = getFont()
 eggCounter.TextSize = 12
-eggCounter.TextXAlignment = Enum.TextXAlignment.Left
+eggCounter.TextXAlignment = Enum.TextXAlignment.Right
 eggCounter.Parent = eggContent
 
-local hatchedCount = 0
+local autoHatchBtn
+local function refreshAutoHatchBtn()
+    if not autoHatchBtn then return end
+    autoHatchBtn.Text = "Auto Hatch: " .. (cfg.autoHatch and "ON" or "OFF")
+    autoHatchBtn.BackgroundColor3 = cfg.autoHatch and THEME.accent or THEME.bgCard
+    autoHatchBtn.BackgroundTransparency = 0.1
+    autoHatchBtn.TextColor3 = cfg.autoHatch and Color3.fromRGB(255, 255, 255) or THEME.text
+end
+
+autoHatchBtn = Instance.new("TextButton")
+autoHatchBtn.Size = UDim2.new(1, -20, 0, 26)
+autoHatchBtn.Position = UDim2.new(0, 10, 0, 36)
+autoHatchBtn.BackgroundColor3 = THEME.bgCard
+autoHatchBtn.BackgroundTransparency = 0.1
+autoHatchBtn.Text = "Auto Hatch: OFF"
+autoHatchBtn.TextColor3 = THEME.text
+autoHatchBtn.Font = getFont()
+autoHatchBtn.TextSize = 10
+autoHatchBtn.BorderSizePixel = 0
+autoHatchBtn.AutoButtonColor = false
+autoHatchBtn.Parent = eggContent
+Instance.new("UICorner", autoHatchBtn).CornerRadius = UDim.new(0, 6)
+
+autoHatchBtn.MouseButton1Click:Connect(function()
+    cfg.autoHatch = not cfg.autoHatch
+    refreshAutoHatchBtn()
+    if setAutoHatchState then pcall(function() setAutoHatchState:InvokeServer(cfg.autoHatch) end) end
+end)
+
+makeIntervalRow(eggContent, "Hatch interval", "hatchInterval", 68)
 
 local EGG_LIST = {
     { name = "Earth",            label = "Earth",            price = "1 🏆" },
@@ -946,16 +963,17 @@ local EGG_LIST = {
     { name = "Airfield",         label = "Airfield",         price = "5.5ocdc" },
     { name = "ElfWorkshopMapEgg", label = "Elf Workshop Map Egg", price = "150 🍭" },
     { name = "Sugarplum",        label = "Sugarplum Winter Wilderness Egg", price = "150 🍭" },
+    { name = "WickedPresent",    label = "Wicked Present",   price = "Event" },
 }
-
 cfg.eggName = EGG_LIST[1].name
 
 local eggDropdown = Instance.new("TextButton")
-eggDropdown.Size = UDim2.new(1, 0, 0, 26)
-eggDropdown.Position = UDim2.new(0, 0, 0, 24)
-eggDropdown.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
+eggDropdown.Size = UDim2.new(1, -20, 0, 26)
+eggDropdown.Position = UDim2.new(0, 10, 0, 112)
+eggDropdown.BackgroundColor3 = THEME.bgCard
+eggDropdown.BackgroundTransparency = 0.1
 eggDropdown.Text = string.format("Egg: %s (%s) ▼", EGG_LIST[1].label, EGG_LIST[1].price)
-eggDropdown.TextColor3 = Color3.fromRGB(255, 255, 255)
+eggDropdown.TextColor3 = THEME.text
 eggDropdown.Font = getFont()
 eggDropdown.TextSize = 10
 eggDropdown.TextXAlignment = Enum.TextXAlignment.Left
@@ -963,15 +981,11 @@ eggDropdown.BorderSizePixel = 0
 eggDropdown.AutoButtonColor = false
 eggDropdown.Parent = eggContent
 Instance.new("UICorner", eggDropdown).CornerRadius = UDim.new(0, 6)
-local eggDropdownStroke = Instance.new("UIStroke")
-eggDropdownStroke.Color = THEME.accent
-eggDropdownStroke.Thickness = 1.5
-eggDropdownStroke.Parent = eggDropdown
 
 local eggList = Instance.new("ScrollingFrame")
-eggList.Size = UDim2.new(1, 0, 0, 0)
-eggList.Position = UDim2.new(0, 0, 0, 52)
-eggList.BackgroundColor3 = Color3.fromRGB(14, 12, 22)
+eggList.Size = UDim2.new(1, -20, 0, 120)
+eggList.Position = UDim2.new(0, 10, 0, 144)
+eggList.BackgroundColor3 = THEME.bg
 eggList.BackgroundTransparency = 0.1
 eggList.BorderSizePixel = 0
 eggList.ScrollBarThickness = 3
@@ -979,14 +993,9 @@ eggList.ScrollBarImageColor3 = THEME.accent
 eggList.CanvasSize = UDim2.new(0, 0, 0, 0)
 eggList.AutomaticCanvasSize = Enum.AutomaticSize.Y
 eggList.Visible = false
-eggList.ZIndex = 10
 eggList.Parent = eggContent
 Instance.new("UICorner", eggList).CornerRadius = UDim.new(0, 6)
-
-local eggListLayout = Instance.new("UIListLayout")
-eggListLayout.Padding = UDim.new(0, 2)
-eggListLayout.SortOrder = Enum.SortOrder.LayoutOrder
-eggListLayout.Parent = eggList
+Instance.new("UIListLayout", eggList).Padding = UDim.new(0, 2)
 
 local function rebuildEggList()
     for _, c in ipairs(eggList:GetChildren()) do
@@ -994,12 +1003,14 @@ local function rebuildEggList()
     end
     for i, egg in ipairs(EGG_LIST) do
         local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, -4, 0, 22)
-        btn.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-        btn.Text = string.format("%s (%s)", egg.label, egg.price)
-        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.Size = UDim2.new(1, -4, 0, 20)
+        btn.BackgroundColor3 = THEME.bgCard
+        btn.BackgroundTransparency = 0.1
+        btn.Text = "  " .. egg.label .. " (" .. egg.price .. ")"
+        btn.TextColor3 = THEME.text
         btn.Font = getFont()
         btn.TextSize = 10
+        btn.TextXAlignment = Enum.TextXAlignment.Left
         btn.BorderSizePixel = 0
         btn.AutoButtonColor = false
         btn.Parent = eggList
@@ -1008,227 +1019,249 @@ local function rebuildEggList()
             cfg.eggName = egg.name
             eggDropdown.Text = string.format("Egg: %s (%s) ▼", egg.label, egg.price)
             eggList.Visible = false
-            eggList.Size = UDim2.new(1, 0, 0, 0)
-            addLog("🥚 Egg selected: " .. egg.label .. " (" .. egg.price .. ")", THEME.ok)
         end)
     end
-    eggList.Size = UDim2.new(1, 0, 0, math.min(#EGG_LIST * 24 + 4, 140))
 end
 
 eggDropdown.MouseButton1Click:Connect(function()
-    if eggList.Visible then
-        eggList.Visible = false
-        eggList.Size = UDim2.new(1, 0, 0, 0)
-    else
-        rebuildEggList()
-        eggList.Visible = true
-    end
+    if eggList.Visible then eggList.Visible = false
+    else rebuildEggList(); eggList.Visible = true end
 end)
 
-local autoHatchBtn = Instance.new("TextButton")
-autoHatchBtn.Size = UDim2.new(1, 0, 0, 34)
-autoHatchBtn.Position = UDim2.new(0, 0, 0, 56)
-autoHatchBtn.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-autoHatchBtn.Text = "🥚 Auto Hatch: OFF"
-autoHatchBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-autoHatchBtn.Font = getFont()
-autoHatchBtn.TextSize = 13
-autoHatchBtn.BorderSizePixel = 0
-autoHatchBtn.AutoButtonColor = false
-autoHatchBtn.Parent = eggContent
-Instance.new("UICorner", autoHatchBtn).CornerRadius = UDim.new(0, 8)
-local autoHatchStroke = Instance.new("UIStroke")
-autoHatchStroke.Color = THEME.accent
-autoHatchStroke.Thickness = 1.5
-autoHatchStroke.Transparency = 0.3
-autoHatchStroke.Parent = autoHatchBtn
+-- EVENT
+local eventContent = Instance.new("Frame")
+eventContent.Size = UDim2.new(1, 0, 1, 0)
+eventContent.BackgroundTransparency = 1
+eventContent.Visible = false
+eventContent.Parent = contentHolder
+makeContentTitle(eventContent, "Event")
 
-local function refreshAutoHatchBtn()
-    autoHatchBtn.Text = "🥚 Auto Hatch: " .. (cfg.autoHatch and "ON" or "OFF")
-    autoHatchBtn.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-    autoHatchStroke.Color = THEME.accent
+local giftsBtn
+local function refreshGiftsBtn()
+    if not giftsBtn then return end
+    giftsBtn.Text = "🎁 Auto Gifts: " .. (cfg.autoGifts and "ON" or "OFF")
+    giftsBtn.BackgroundColor3 = cfg.autoGifts and THEME.accent or THEME.bgCard
+    giftsBtn.BackgroundTransparency = 0.1
+    giftsBtn.TextColor3 = cfg.autoGifts and Color3.fromRGB(255, 255, 255) or THEME.text
 end
-refreshAutoHatchBtn()
 
-autoHatchBtn.MouseButton1Click:Connect(function()
-    cfg.autoHatch = not cfg.autoHatch
-    refreshAutoHatchBtn()
-    if setAutoHatchState then
-        pcall(function()
-            setAutoHatchState:InvokeServer(cfg.autoHatch)
-        end)
-    end
-    addLog("🥚 Auto Hatch: " .. (cfg.autoHatch and "ON" or "OFF"), cfg.autoHatch and THEME.ok or THEME.err)
+giftsBtn = Instance.new("TextButton")
+giftsBtn.Size = UDim2.new(1, -20, 0, 26)
+giftsBtn.Position = UDim2.new(0, 10, 0, 40)
+giftsBtn.BackgroundColor3 = THEME.bgCard
+giftsBtn.BackgroundTransparency = 0.1
+giftsBtn.Text = "🎁 Auto Gifts: OFF"
+giftsBtn.TextColor3 = THEME.text
+giftsBtn.Font = getFont()
+giftsBtn.TextSize = 10
+giftsBtn.BorderSizePixel = 0
+giftsBtn.AutoButtonColor = false
+giftsBtn.Parent = eventContent
+Instance.new("UICorner", giftsBtn).CornerRadius = UDim.new(0, 6)
+
+giftsBtn.MouseButton1Click:Connect(function()
+    cfg.autoGifts = not cfg.autoGifts
+    refreshGiftsBtn()
 end)
 
-local hatchIntLbl = Instance.new("TextLabel")
-hatchIntLbl.Size = UDim2.new(1, 0, 0, 16)
-hatchIntLbl.Position = UDim2.new(0, 0, 0, 100)
-hatchIntLbl.BackgroundTransparency = 1
-hatchIntLbl.Text = string.format("Hatch interval: %.2f sec", cfg.hatchInterval)
-hatchIntLbl.TextColor3 = THEME.text
-hatchIntLbl.Font = getFont()
-hatchIntLbl.TextSize = 10
-hatchIntLbl.TextXAlignment = Enum.TextXAlignment.Left
-hatchIntLbl.Parent = eggContent
-
-local hatchMinus = Instance.new("TextButton")
-hatchMinus.Size = UDim2.new(0, 30, 0, 20)
-hatchMinus.Position = UDim2.new(0, 0, 0, 118)
-hatchMinus.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-hatchMinus.Text = "−"
-hatchMinus.TextColor3 = THEME.accent
-hatchMinus.Font = getFont()
-hatchMinus.TextSize = 13
-hatchMinus.BorderSizePixel = 0
-hatchMinus.Parent = eggContent
-Instance.new("UICorner", hatchMinus).CornerRadius = UDim.new(0, 5)
-
-local hatchPlus = Instance.new("TextButton")
-hatchPlus.Size = UDim2.new(0, 30, 0, 20)
-hatchPlus.Position = UDim2.new(0, 36, 0, 118)
-hatchPlus.BackgroundColor3 = Color3.fromRGB(28, 26, 44)
-hatchPlus.Text = "+"
-hatchPlus.TextColor3 = THEME.accent
-hatchPlus.Font = getFont()
-hatchPlus.TextSize = 13
-hatchPlus.BorderSizePixel = 0
-hatchPlus.Parent = eggContent
-Instance.new("UICorner", hatchPlus).CornerRadius = UDim.new(0, 5)
-
-local function refreshHatchInt()
-    hatchIntLbl.Text = string.format("Hatch interval: %.2f sec", cfg.hatchInterval)
+local santaBtn
+local function refreshSantaBtn()
+    if not santaBtn then return end
+    santaBtn.Text = "🎅 Auto buy Santa Merchant: " .. (cfg.autoSanta and "ON" or "OFF")
+    santaBtn.BackgroundColor3 = cfg.autoSanta and THEME.accent or THEME.bgCard
+    santaBtn.BackgroundTransparency = 0.1
+    santaBtn.TextColor3 = cfg.autoSanta and Color3.fromRGB(255, 255, 255) or THEME.text
 end
-hatchMinus.MouseButton1Click:Connect(function()
-    cfg.hatchInterval = math.max(0.01, cfg.hatchInterval - 0.01)
-    refreshHatchInt()
-end)
-hatchPlus.MouseButton1Click:Connect(function()
-    cfg.hatchInterval = math.min(5, cfg.hatchInterval + 0.01)
-    refreshHatchInt()
-end)
-refreshHatchInt()
 
--- ==== АВТО-ХАТЧ + АСИНХРОННЫЙ СЧЁТЧИК v9.8 ====
-local hatchBusy = false
+santaBtn = Instance.new("TextButton")
+santaBtn.Size = UDim2.new(1, -20, 0, 26)
+santaBtn.Position = UDim2.new(0, 10, 0, 74)
+santaBtn.BackgroundColor3 = THEME.bgCard
+santaBtn.BackgroundTransparency = 0.1
+santaBtn.Text = "🎅 Auto buy Santa Merchant: OFF"
+santaBtn.TextColor3 = THEME.text
+santaBtn.Font = getFont()
+santaBtn.TextSize = 10
+santaBtn.BorderSizePixel = 0
+santaBtn.AutoButtonColor = false
+santaBtn.Parent = eventContent
+Instance.new("UICorner", santaBtn).CornerRadius = UDim.new(0, 6)
+
+santaBtn.MouseButton1Click:Connect(function()
+    cfg.autoSanta = not cfg.autoSanta
+    refreshSantaBtn()
+end)
+
+local krampusBtn
+local function refreshKrampusBtn()
+    if not krampusBtn then return end
+    krampusBtn.Text = "🎃 Auto buy Krampus Merchant: " .. (cfg.autoKrampus and "ON" or "OFF")
+    krampusBtn.BackgroundColor3 = cfg.autoKrampus and THEME.accent or THEME.bgCard
+    krampusBtn.BackgroundTransparency = 0.1
+    krampusBtn.TextColor3 = cfg.autoKrampus and Color3.fromRGB(255, 255, 255) or THEME.text
+end
+
+krampusBtn = Instance.new("TextButton")
+krampusBtn.Size = UDim2.new(1, -20, 0, 26)
+krampusBtn.Position = UDim2.new(0, 10, 0, 108)
+krampusBtn.BackgroundColor3 = THEME.bgCard
+krampusBtn.BackgroundTransparency = 0.1
+krampusBtn.Text = "🎃 Auto buy Krampus Merchant: OFF"
+krampusBtn.TextColor3 = THEME.text
+krampusBtn.Font = getFont()
+krampusBtn.TextSize = 10
+krampusBtn.BorderSizePixel = 0
+krampusBtn.AutoButtonColor = false
+krampusBtn.Parent = eventContent
+Instance.new("UICorner", krampusBtn).CornerRadius = UDim.new(0, 6)
+
+krampusBtn.MouseButton1Click:Connect(function()
+    cfg.autoKrampus = not cfg.autoKrampus
+    refreshKrampusBtn()
+end)
+
+-- LOG
+local logContent = Instance.new("ScrollingFrame")
+logContent.Size = UDim2.new(1, -20, 1, -40)
+logContent.Position = UDim2.new(0, 10, 0, 38)
+logContent.BackgroundTransparency = 1
+logContent.BorderSizePixel = 0
+logContent.ScrollBarThickness = 3
+logContent.ScrollBarImageColor3 = THEME.accent
+logContent.CanvasSize = UDim2.new(0, 0, 0, 0)
+logContent.AutomaticCanvasSize = Enum.AutomaticSize.Y
+logContent.Visible = false
+logContent.Parent = contentHolder
+Instance.new("UIListLayout", logContent).Padding = UDim.new(0, 2)
+local logs = {}
+local function addLog(text, color)
+    local t = os.date("%H:%M:%S")
+    table.insert(logs, 1, {text = string.format("[%s] %s", t, text), color = color or THEME.text})
+    if #logs > 50 then table.remove(logs) end
+    for _, c in ipairs(logContent:GetChildren()) do if c:IsA("TextLabel") then c:Destroy() end end
+    for i, entry in ipairs(logs) do
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -4, 0, 14)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = entry.text
+        lbl.TextColor3 = entry.color
+        lbl.Font = getFont()
+        lbl.TextSize = 10
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.LayoutOrder = i
+        lbl.Parent = logContent
+    end
+end
+
+-- CREDITS
+local creditsContent = Instance.new("Frame")
+creditsContent.Size = UDim2.new(1, 0, 1, 0)
+creditsContent.BackgroundTransparency = 1
+creditsContent.Visible = false
+creditsContent.Parent = contentHolder
+makeContentTitle(creditsContent, "Credits")
+
+local creditsCard = Instance.new("Frame")
+creditsCard.Size = UDim2.new(1, -40, 0, 190)
+creditsCard.Position = UDim2.new(0, 20, 0, 40)
+creditsCard.BackgroundColor3 = THEME.bgCard
+creditsCard.BackgroundTransparency = 0.08
+creditsCard.BorderSizePixel = 0
+creditsCard.Parent = creditsContent
+Instance.new("UICorner", creditsCard).CornerRadius = UDim.new(0, 10)
+
+local creditsStroke = Instance.new("UIStroke")
+creditsStroke.Thickness = 1.5
+creditsStroke.Color = THEME.accent
+creditsStroke.Parent = creditsCard
+
+local creditsAvatarFrame = Instance.new("Frame")
+creditsAvatarFrame.Size = UDim2.new(0, 68, 0, 68)
+creditsAvatarFrame.Position = UDim2.new(0.5, -34, 0, 10)
+creditsAvatarFrame.BackgroundColor3 = THEME.bgSidebar
+creditsAvatarFrame.BackgroundTransparency = 0.1
+creditsAvatarFrame.BorderSizePixel = 0
+creditsAvatarFrame.Parent = creditsCard
+Instance.new("UICorner", creditsAvatarFrame).CornerRadius = UDim.new(0, 34)
+
+local creditsAvatarImg = Instance.new("ImageLabel")
+creditsAvatarImg.Size = UDim2.new(1, -4, 1, -4)
+creditsAvatarImg.Position = UDim2.new(0, 2, 0, 2)
+creditsAvatarImg.BackgroundTransparency = 1
+creditsAvatarImg.ScaleType = Enum.ScaleType.Crop
+creditsAvatarImg.Parent = creditsAvatarFrame
+Instance.new("UICorner", creditsAvatarImg).CornerRadius = UDim.new(0, 32)
+
 task.spawn(function()
-    while true do
-        task.wait(cfg.hatchInterval)
-        if cfg.autoHatch and purchaseEgg and not hatchBusy then
-            hatchBusy = true
-            task.spawn(function()
-                local ok, res = pcall(function()
-                    return purchaseEgg:InvokeServer(cfg.eggName, nil, nil, false, nil, true, nil)
-                end)
-
-                if ok and res then
-                    local isCooldown = false
-                    if type(res) == "string" and res == "Cooldown" then
-                        isCooldown = true
-                    elseif type(res) == "table" and res[1] == "Cooldown" then
-                        isCooldown = true
-                    end
-
-                    if not isCooldown then
-                        local totalOpened = 0
-                        local lastPet = "?"
-
-                        if type(res) == "table" then
-                            for i, item in ipairs(res) do
-                                if item ~= "Cooldown" then
-                                    totalOpened = totalOpened + 1
-                                    if type(item) == "table" then
-                                        lastPet = tostring(item[1] or "?")
-                                    elseif type(item) == "string" then
-                                        lastPet = item
-                                    end
-                                end
-                            end
-                        elseif type(res) == "string" then
-                            totalOpened = 1
-                            lastPet = res
-                        end
-
-                        if totalOpened > 0 then
-                            cfg.eggsOpened = cfg.eggsOpened + totalOpened
-                            eggCounter.Text = "Eggs: " .. cfg.eggsOpened
-                            refreshBestStats()
-                            addLog("🥚 " .. lastPet .. " x" .. totalOpened, THEME.ok)
-                        end
-                    end
-                end
-
-                hatchBusy = false
-            end)
-        end
+    local ok, content = pcall(function()
+        return Players:GetUserThumbnailAsync(YOUR_USER_ID, Enum.ThumbnailType.AvatarHeadShot, Enum.ThumbnailSize.Size420x420)
+    end)
+    if ok and content then
+        creditsAvatarImg.Image = content
     end
 end)
 
--- ===== showTab =====
+local ownerName = Instance.new("TextLabel")
+ownerName.Size = UDim2.new(1, -20, 0, 22)
+ownerName.Position = UDim2.new(0, 10, 0, 84)
+ownerName.BackgroundTransparency = 1
+ownerName.Text = "Mr_Danyal1"
+ownerName.TextColor3 = THEME.accent
+ownerName.Font = getFont()
+ownerName.TextSize = 14
+ownerName.Parent = creditsCard
+
+local donateText = Instance.new("TextLabel")
+donateText.Size = UDim2.new(1, -20, 0, 44)
+donateText.Position = UDim2.new(0, 10, 0, 110)
+donateText.BackgroundTransparency = 1
+donateText.Text = "🎁 Можете подарить подарок,\nесли не жалко :)"
+donateText.TextColor3 = THEME.textDim
+donateText.Font = getFont()
+donateText.TextSize = 11
+donateText.Parent = creditsCard
+
+RunService.RenderStepped:Connect(function()
+    local c = Color3.fromHSV((rgbHue + 0.2) % 1, 1, 1)
+    creditsStroke.Color = c
+    ownerName.TextColor3 = c
+end)
+
+-- showTab
 local function showTab(which)
-    mainContent.Visible = false
-    logContent.Visible = false
-    optContent.Visible = false
-    eggContent.Visible = false
-    if which == "main" then mainContent.Visible = true
-    elseif which == "log" then logContent.Visible = true
-    elseif which == "opt" then optContent.Visible = true
-    elseif which == "egg" then eggContent.Visible = true
-    end
+    mainContent.Visible = which == "main"
+    optContent.Visible = which == "opt"
+    eggContent.Visible = which == "egg"
+    eventContent.Visible = which == "event"
+    logContent.Visible = which == "log"
+    creditsContent.Visible = which == "credits"
+    setTabActive(which)
 end
 
-tabMain.MouseButton1Click:Connect(function() setTabActive("main"); showTab("main") end)
-tabLog.MouseButton1Click:Connect(function() setTabActive("log"); showTab("log") end)
-tabOpt.MouseButton1Click:Connect(function() setTabActive("opt"); showTab("opt") end)
-tabEgg.MouseButton1Click:Connect(function() setTabActive("egg"); showTab("egg") end)
+tabMain.MouseButton1Click:Connect(function() showTab("main") end)
+tabOpt.MouseButton1Click:Connect(function() showTab("opt") end)
+tabEgg.MouseButton1Click:Connect(function() showTab("egg") end)
+tabEvent.MouseButton1Click:Connect(function() showTab("event") end)
+tabLog.MouseButton1Click:Connect(function() showTab("log") end)
+tabCredits.MouseButton1Click:Connect(function() showTab("credits") end)
 
-setTabActive("main")
+showTab("main")
 makeDraggable(panel, header)
 
--- ==== Сворачивание ====
-local expandedSize = UDim2.new(0, 380, 0, 250)
-local collapsedSize = UDim2.new(0, 380, 0, 30)
-
-local function setCollapsed(v)
-    cfg.collapsed = v
-    if v then
-        tabBar.Visible = false
-        mainContent.Visible = false
-        logContent.Visible = false
-        optContent.Visible = false
-        eggContent.Visible = false
-        collapseBtn.Text = "+"
-        local tween = Tween:Create(panel, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-            Size = collapsedSize
-        })
-        tween:Play()
-    else
-        collapseBtn.Text = "−"
-        local tween = Tween:Create(panel, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-            Size = expandedSize
-        })
-        tween:Play()
-        tween.Completed:Wait()
-        tabBar.Visible = true
-        showTab(activeTab)
-    end
-end
-
-collapseBtn.MouseButton1Click:Connect(function()
-    setCollapsed(not cfg.collapsed)
+toggleBtn.MouseButton1Click:Connect(function()
+    cfg.menuOpen = not cfg.menuOpen
+    panel.Visible = cfg.menuOpen
 end)
 
--- ==== Auto loops ====
+-- ==== AUTO LOOPS ====
 task.spawn(function()
     while true do
-        if cfg.onClick and toolOnClick then
-            pcall(function() toolOnClick:FireServer() end)
-        end
+        if cfg.onClick and toolOnClick then pcall(function() toolOnClick:FireServer() end) end
         task.wait(cfg.intervalClick)
     end
 end)
 
--- Асинхронный Auto Roll + логирование времени ответа
+-- Roll
 local rollBusy = false
 task.spawn(function()
     while true do
@@ -1236,25 +1269,136 @@ task.spawn(function()
         if cfg.roll and auraRoll and not rollBusy then
             rollBusy = true
             task.spawn(function()
-                local t0 = tick()
                 local ok, res = pcall(function() return table.pack(auraRoll:InvokeServer()) end)
-                local elapsedMs = math.floor((tick() - t0) * 1000)
-
                 if ok and res and res[1] ~= nil then
                     local auraName = tostring(res[1])
-                    cfg.auraCount = cfg.auraCount + 1
-                    local ch = auraChances[auraName]
-                    if ch and ch > 0 and ch < cfg.bestChance then
-                        cfg.bestChance = ch
-                        cfg.bestAura = auraName
+                    if auraName ~= "Cooldown" and not auraName:lower():find("cooldown") then
+                        cfg.auraCount = cfg.auraCount + 1
+                        local ch = auraChances[auraName]
+                        if ch and ch > 0 and ch < cfg.bestChance then
+                            cfg.bestChance = ch
+                            cfg.bestAura = auraName
+                        end
+                        refreshBestStats()
+                        local chText = ch and (" (" .. formatChance(ch) .. ")") or ""
+                        addLog("🎲 " .. auraName .. chText, THEME.ok)
                     end
-                    refreshBestStats()
-                    local chText = ch and (" (" .. formatChance(ch) .. ")") or ""
-                    addLog("🎲 " .. auraName .. chText .. " [" .. elapsedMs .. "ms]", THEME.ok)
-                    showToast(auraName .. chText, Color3.fromRGB(40, 80, 50))
                 end
-
                 rollBusy = false
+            end)
+        end
+    end
+end)
+
+-- Hatch
+local hatchBusy = false
+task.spawn(function()
+    while true do
+        task.wait(cfg.hatchInterval)
+        if cfg.autoHatch and purchaseEgg and not hatchBusy then
+            hatchBusy = true
+            task.spawn(function()
+                local ok, res = pcall(function() return purchaseEgg:InvokeServer(cfg.eggName, nil, nil, false, nil, true, nil) end)
+                if ok and res then
+                    local totalOpened = 0
+                    if type(res) == "table" then
+                        for i, item in ipairs(res) do
+                            if item ~= "Cooldown" then totalOpened = totalOpened + 1 end
+                        end
+                    elseif type(res) == "string" and res ~= "Cooldown" then
+                        totalOpened = 1
+                    end
+                    if totalOpened > 0 then
+                        cfg.eggsOpened = cfg.eggsOpened + totalOpened
+                        eggCounter.Text = "Eggs: " .. cfg.eggsOpened
+                        refreshBestStats()
+                        addLog("🥚 x" .. totalOpened, THEME.ok)
+                    end
+                end
+                hatchBusy = false
+            end)
+        end
+    end
+end)
+
+-- Gifts
+local giftBusy = false
+task.spawn(function()
+    while true do
+        task.wait(cfg.giftsInterval)
+        if cfg.autoGifts and giftCollect and not giftBusy then
+            giftBusy = true
+            task.spawn(function()
+                local passTotal = 0
+                for i = 1, 6 do
+                    local ok, res = pcall(function() return table.pack(giftCollect:InvokeServer(i)) end)
+                    if ok and res then
+                        local success = res[1]
+                        local count = res[2]
+                        if success == true and type(count) == "number" and count > 0 then
+                            passTotal = passTotal + count
+                            addLog("🎁 Slot" .. i .. " +" .. count, THEME.ok)
+                        end
+                    end
+                    task.wait(0.1)
+                end
+                if passTotal > 0 then
+                    cfg.giftTotal = cfg.giftTotal + passTotal
+                    addLog("🎁 Итого: +" .. passTotal .. " (всего: " .. cfg.giftTotal .. ")", THEME.ok)
+                else
+                    task.wait(cfg.eventPause)
+                end
+                giftBusy = false
+            end)
+        end
+    end
+end)
+
+-- Santa Merchant
+local santaBusy = false
+task.spawn(function()
+    while true do
+        task.wait(cfg.santaInterval)
+        if cfg.autoSanta and buyMerchantItem and not santaBusy then
+            santaBusy = true
+            task.spawn(function()
+                local slot = cfg.santaSlot
+                cfg.santaSlot = (slot % 5) + 1
+                local ok = pcall(function()
+                    buyMerchantItem:InvokeServer("Santa Merchant", slot)
+                end)
+                if ok then
+                    cfg.santaBuys = cfg.santaBuys + 1
+                    addLog("🎅 Santa: slot " .. slot .. " (всего: " .. cfg.santaBuys .. ")", THEME.ok)
+                else
+                    addLog("🎅 Santa: ошибка slot " .. slot, THEME.err)
+                end
+                santaBusy = false
+            end)
+        end
+    end
+end)
+
+-- Krampus Merchant
+local krampusBusy = false
+task.spawn(function()
+    while true do
+        task.wait(cfg.krampusInterval)
+        if cfg.autoKrampus and buyMerchantItem and not krampusBusy then
+            krampusBusy = true
+            task.spawn(function()
+                local slot = cfg.krampusSlot
+                cfg.krampusSlot = (slot % 5) + 1
+                local ok = pcall(function()
+                    buyMerchantItem:InvokeServer("Krampus Merchant", slot)
+                end)
+                if ok then
+                    cfg.krampusBuys = cfg.krampusBuys + 1
+                    addLog("🎃 Krampus: slot " .. slot .. " (всего: " .. cfg.krampusBuys .. ")", THEME.ok)
+                else
+                    addLog("🎃 Krampus: ошибка slot " .. slot, THEME.err)
+                end
+                krampusBusy = false
             end)
         end
     end
