@@ -1,9 +1,10 @@
 -- ================================
---  FERZ_SOLO PANEL v13.37
+--  FERZ_SOLO PANEL v13.38
 --  - STOP ALL moved to BOTTOM of Main
 --  - Only Auto Knuckles
 --  - Log: Shows ONLY real inventory drops
 --  - No Virtual Clicks, No Teleport
+--  - Added egg: FestiveMapEgg
 -- ================================
 
 local pguiCheck = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -52,7 +53,7 @@ local punchBagOnGiveStats = punchBagService and punchBagService:FindFirstChild("
 -- ==== Config ====
 local cfg = {
     roll = false,
-    intervalRoll = 0.01, 
+    intervalRoll = 0.01,
     strengthInterval = 0.05,
 
     autoKnuckles = false,
@@ -63,7 +64,7 @@ local cfg = {
     eggName = "Earth",
     auraCount = 0, bestAura = nil, bestChance = math.huge,
     eggsOpened = 0, sessionStart = tick(),
-    
+
     autoGifts = false,
     giftsInterval = 0.3,
     giftTotal = 0,
@@ -566,10 +567,7 @@ local function makeToggle(parent, label, key, x, y, w)
     return btn
 end
 
--- Auto Knuckles (Сверху)
 makeToggle(mainContent, "Auto Knuckles", "autoKnuckles", 10, 40, 125)
-
--- Auto Roll Aura
 makeToggle(mainContent, "Auto Roll Aura", "roll", 10, 70, 125)
 
 -- Military Merchant
@@ -596,7 +594,7 @@ militaryBtn.Parent = mainContent
 Instance.new("UICorner", militaryBtn).CornerRadius = UDim.new(0, 6)
 militaryBtn.MouseButton1Click:Connect(function() cfg.autoMilitary = not cfg.autoMilitary; refreshMilitaryBtn() end)
 
--- STOP ALL (В САМОМ НИЗУ)
+-- STOP ALL
 local stopBtn = Instance.new("TextButton")
 stopBtn.Size = UDim2.new(1, -20, 0, 24)
 stopBtn.Position = UDim2.new(0, 10, 0, 130)
@@ -619,9 +617,7 @@ stopBtn.MouseButton1Click:Connect(function()
     cfg.autoKrampus = false
     cfg.autoMilitary = false
     cfg.autoKnuckles = false
-    
     pcall(function() humanoid:UnequipTools() end)
-
     for _, k in ipairs({"roll","autoKnuckles"}) do
         if toggleRefs[k] then toggleRefs[k]() end
     end
@@ -965,6 +961,7 @@ local EGG_LIST = {
     { name = "ElfWorkshopMapEgg", label = "Elf Workshop Map Egg", price = "150 🍭" },
     { name = "Sugarplum",        label = "Sugarplum Winter Wilderness Egg", price = "150 🍭" },
     { name = "WickedPresent",    label = "Wicked Present",   price = "Event" },
+    { name = "FestiveMapEgg",    label = "Festive Map Egg",  price = "Event" },
 }
 cfg.eggName = EGG_LIST[1].name
 
@@ -1252,7 +1249,6 @@ task.spawn(function()
                 local ok, res = pcall(function() return table.pack(auraRoll:InvokeServer()) end)
                 if ok and res and res[1] ~= nil then
                     local auraName = tostring(res[1])
-                    -- Проверка: это реальная аура или кулдаун?
                     if auraName ~= "Cooldown" and not auraName:lower():find("cooldown") and auraName ~= "" then
                         cfg.auraCount = cfg.auraCount + 1
                         local ch = auraChances[auraName]
@@ -1262,7 +1258,6 @@ task.spawn(function()
                         end
                         refreshBestStats()
                         local chText = ch and (" (" .. formatChance(ch) .. ")") or ""
-                        -- Пишем в лог ТОЛЬКО если реально выпало
                         addLog("🎲 DROP: " .. auraName .. chText, THEME.ok)
                     end
                 end
@@ -1302,15 +1297,13 @@ task.spawn(function()
                     local totalOpened = 0
                     if type(res) == "table" then
                         for i, item in ipairs(res) do
-                            -- Фильтр: считаем только реальные предметы, игнорируем Cooldown
-                            if item ~= "Cooldown" and tostring(item) ~= "" then 
-                                totalOpened = totalOpened + 1 
+                            if item ~= "Cooldown" and tostring(item) ~= "" then
+                                totalOpened = totalOpened + 1
                             end
                         end
                     elseif type(res) == "string" and res ~= "Cooldown" and res ~= "" then
                         totalOpened = 1
                     end
-                    
                     if totalOpened > 0 then
                         cfg.eggsOpened = cfg.eggsOpened + totalOpened
                         eggCounter.Text = "Eggs: " .. cfg.eggsOpened
