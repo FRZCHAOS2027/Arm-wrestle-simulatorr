@@ -1,11 +1,9 @@
 -- ================================
---  FERZ_SOLO PANEL v13.25.1
---  - Скорость как v9.8: Roll 0.1, Hatch 0.02, Click 0.1
---  - Логотип и Credits: только лицо аватара Mr_Danyal1
---  - Event: Auto Gifts + Auto buy Santa Merchant + Krampus Merchant
---  - HUD: draggable + clamp to screen
---  - Логотип: прозрачный круг с обводкой
---  - Кнопка сворачивания удалена
+--  FERZ_SOLO PANEL v13.37
+--  - STOP ALL moved to BOTTOM of Main
+--  - Only Auto Knuckles
+--  - Log: Shows ONLY real inventory drops
+--  - No Virtual Clicks, No Teleport
 -- ================================
 
 local pguiCheck = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
@@ -19,24 +17,23 @@ local RS        = game:GetService("ReplicatedStorage")
 local Lighting  = game:GetService("Lighting")
 local RunService= game:GetService("RunService")
 local Stats     = game:GetService("Stats")
-local Tween     = game:GetService("TweenService")
 local VirtualUser = game:GetService("VirtualUser")
 local player    = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid  = character:WaitForChild("Humanoid")
+local rootPart  = character:WaitForChild("HumanoidRootPart")
 local pgui      = player:WaitForChild("PlayerGui")
 
 -- ==== Remotes ====
 local SERVICES = RS:WaitForChild("Packages"):WaitForChild("Knit"):WaitForChild("Services")
-local toolOnClick = SERVICES:FindFirstChild("ToolService")
-toolOnClick = toolOnClick and toolOnClick:FindFirstChild("RE") and toolOnClick.RE:FindFirstChild("onClick")
-local auraRoll = SERVICES:FindFirstChild("AuraService")
-auraRoll = auraRoll and auraRoll:FindFirstChild("RF") and auraRoll.RF:FindFirstChild("Roll")
+
+local auraService = SERVICES:FindFirstChild("AuraService")
+local auraRoll = auraService and auraService:FindFirstChild("RF") and auraService.RF:FindFirstChild("Roll")
 
 local eggService = SERVICES:FindFirstChild("EggService")
-local eggRE, eggRF
 local setAutoHatchState, purchaseEgg
 if eggService then
-    eggRE = eggService:FindFirstChild("RE")
-    eggRF = eggService:FindFirstChild("RF")
+    local eggRF = eggService:FindFirstChild("RF")
     setAutoHatchState = eggRF and eggRF:FindFirstChild("SetAutoHatchState")
     purchaseEgg = eggRF and eggRF:FindFirstChild("purchaseEgg")
 end
@@ -49,30 +46,32 @@ local buyMerchantItem = limitedMerchantService
     and limitedMerchantService:FindFirstChild("RF")
     and limitedMerchantService.RF:FindFirstChild("BuyItem")
 
+local punchBagService = SERVICES:FindFirstChild("PunchBagService")
+local punchBagOnGiveStats = punchBagService and punchBagService:FindFirstChild("RE") and punchBagService.RE:FindFirstChild("onGiveStats")
+
 -- ==== Config ====
 local cfg = {
-    onClick = false, roll = false,
-    intervalClick = 0.1, intervalRoll = 0.1,
-    collapsed = false, menuOpen = false,
+    roll = false,
+    intervalRoll = 0.01, 
+    strengthInterval = 0.05,
+
+    autoKnuckles = false,
+
+    menuOpen = false,
     maxFps = false, antiAfk = false,
     autoHatch = false, hatchInterval = 0.02,
     eggName = "Earth",
     auraCount = 0, bestAura = nil, bestChance = math.huge,
     eggsOpened = 0, sessionStart = tick(),
+    
     autoGifts = false,
     giftsInterval = 0.3,
     giftTotal = 0,
     eventPause = 1,
 
-    autoSanta = false,
-    santaInterval = 0.25,
-    santaSlot = 1,
-    santaBuys = 0,
-
-    autoKrampus = false,
-    krampusInterval = 0.25,
-    krampusSlot = 1,
-    krampusBuys = 0,
+    autoSanta = false, santaInterval = 0.25, santaSlot = 1, santaBuys = 0,
+    autoKrampus = false, krampusInterval = 0.25, krampusSlot = 1, krampusBuys = 0,
+    autoMilitary = false, militaryInterval = 0.25, militarySlot = 1, militaryBuys = 0,
 }
 
 -- ==== THEME ====
@@ -89,7 +88,6 @@ local THEME = {
     err       = Color3.fromRGB(255, 80, 100),
     stroke    = Color3.fromRGB(90, 50, 130),
 }
-
 local function getFont() return Enum.Font.GothamBold end
 
 -- ==== Auras ====
@@ -118,7 +116,7 @@ screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = pgui
 
--- ==== HUD (draggable + clamp) ====
+-- ==== HUD ====
 local hud = Instance.new("Frame")
 hud.Name = "FerzHUD"
 hud.Size = UDim2.new(0, 110, 0, 62)
@@ -158,7 +156,6 @@ local fpsLabel = makeHudLabel(1, "FPS: --")
 local pingLabel = makeHudLabel(2, "PING: --ms")
 local timeLabel = makeHudLabel(3, "Time: 00:00")
 
--- drag
 local hudDragging, hudDragStart, hudStartPos = false, nil, nil
 hud.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -166,9 +163,7 @@ hud.InputBegan:Connect(function(input)
         hudDragStart = input.Position
         hudStartPos = hud.Position
         input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then
-                hudDragging = false
-            end
+            if input.UserInputState == Enum.UserInputState.End then hudDragging = false end
         end)
     end
 end)
@@ -197,7 +192,6 @@ local function clampHudToScreen()
 end
 RunService.RenderStepped:Connect(clampHudToScreen)
 
--- RGB
 local rgbHue = 0
 RunService.RenderStepped:Connect(function(dt)
     rgbHue = (rgbHue + dt * 0.35) % 1
@@ -208,7 +202,6 @@ RunService.RenderStepped:Connect(function(dt)
     end
 end)
 
--- FPS loop
 local fpsFrames, fpsAccum = 0, 0
 RunService.RenderStepped:Connect(function(dt)
     fpsFrames = fpsFrames + 1
@@ -219,7 +212,6 @@ RunService.RenderStepped:Connect(function(dt)
     end
 end)
 
--- PING loop
 task.spawn(function()
     while true do
         local ping = 0
@@ -232,7 +224,6 @@ task.spawn(function()
     end
 end)
 
--- Time loop
 task.spawn(function()
     while true do
         local elapsed = tick() - cfg.sessionStart
@@ -347,8 +338,8 @@ end)
 -- Panel
 local panel = Instance.new("Frame")
 panel.Name = "Panel"
-panel.Size = UDim2.new(0, 410, 0, 300)
-panel.Position = UDim2.new(0.5, -205, 0.5, -150)
+panel.Size = UDim2.new(0, 410, 0, 320)
+panel.Position = UDim2.new(0.5, -205, 0.5, -160)
 panel.BackgroundColor3 = THEME.bg
 panel.BackgroundTransparency = 0.08
 panel.BorderSizePixel = 0
@@ -406,8 +397,6 @@ headerUnderline.BackgroundColor3 = THEME.accent2
 headerUnderline.BorderSizePixel = 0
 headerUnderline.Parent = header
 
--- Сворачивание убрано (closeBtn удалён)
-
 local sidebar = Instance.new("Frame")
 sidebar.Name = "Sidebar"
 sidebar.Size = UDim2.new(0, 78, 1, -44)
@@ -423,9 +412,8 @@ sideLayout.Padding = UDim.new(0, 4)
 sideLayout.SortOrder = Enum.SortOrder.LayoutOrder
 sideLayout.Parent = sidebar
 
--- ==== ЛОГОТИП (прозрачный круг с видимой обводкой) ====
+-- Логотип
 local YOUR_USER_ID = 3705446785
-
 local sideLogo = Instance.new("Frame")
 sideLogo.Size = UDim2.new(0, 34, 0, 34)
 sideLogo.Position = UDim2.new(0, 5, 0, 2)
@@ -474,7 +462,7 @@ RunService.RenderStepped:Connect(function()
     sideLogoStroke.Color = Color3.fromHSV(rgbHue, 1, 1)
 end)
 
--- ==== CONTENT ====
+-- CONTENT
 local contentHolder = Instance.new("Frame")
 contentHolder.Size = UDim2.new(1, -98, 1, -44)
 contentHolder.Position = UDim2.new(0, 94, 0, 40)
@@ -548,65 +536,6 @@ mainContent.BackgroundTransparency = 1
 mainContent.Parent = contentHolder
 makeContentTitle(mainContent, "Main")
 
-local function makeIntervalRow(parent, labelText, key, yPos, minV, maxV)
-    minV = minV or 0.01
-    maxV = maxV or 10
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, 0, 0, 16)
-    lbl.Position = UDim2.new(0, 10, 0, yPos)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = string.format("%s: %.2f sec", labelText, cfg[key])
-    lbl.TextColor3 = THEME.text
-    lbl.Font = getFont()
-    lbl.TextSize = 10
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = parent
-
-    local minus = Instance.new("TextButton")
-    minus.Size = UDim2.new(0, 28, 0, 18)
-    minus.Position = UDim2.new(0, 10, 0, yPos + 18)
-    minus.BackgroundColor3 = THEME.bgCard
-    minus.BackgroundTransparency = 0.1
-    minus.Text = "−"
-    minus.TextColor3 = THEME.accent
-    minus.Font = getFont()
-    minus.TextSize = 12
-    minus.BorderSizePixel = 0
-    minus.AutoButtonColor = false
-    minus.Parent = parent
-    Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 5)
-
-    local plus = Instance.new("TextButton")
-    plus.Size = UDim2.new(0, 28, 0, 18)
-    plus.Position = UDim2.new(0, 42, 0, yPos + 18)
-    plus.BackgroundColor3 = THEME.bgCard
-    plus.BackgroundTransparency = 0.1
-    plus.Text = "+"
-    plus.TextColor3 = THEME.accent
-    plus.Font = getFont()
-    plus.TextSize = 12
-    plus.BorderSizePixel = 0
-    plus.AutoButtonColor = false
-    plus.Parent = parent
-    Instance.new("UICorner", plus).CornerRadius = UDim.new(0, 5)
-
-    local function refresh()
-        lbl.Text = string.format("%s: %.2f sec", labelText, cfg[key])
-    end
-    minus.MouseButton1Click:Connect(function()
-        cfg[key] = math.max(minV, cfg[key] - 0.01)
-        refresh()
-    end)
-    plus.MouseButton1Click:Connect(function()
-        cfg[key] = math.min(maxV, cfg[key] + 0.01)
-        refresh()
-    end)
-    refresh()
-end
-
-makeIntervalRow(mainContent, "Click interval", "intervalClick", 40)
-makeIntervalRow(mainContent, "Roll interval", "intervalRoll", 84)
-
 local toggleRefs = {}
 local function makeToggle(parent, label, key, x, y, w)
     local btn = Instance.new("TextButton")
@@ -637,12 +566,40 @@ local function makeToggle(parent, label, key, x, y, w)
     return btn
 end
 
-makeToggle(mainContent, "Auto onClick", "onClick", 10, 130, 125)
-makeToggle(mainContent, "Auto Roll", "roll", 140, 130, 125)
+-- Auto Knuckles (Сверху)
+makeToggle(mainContent, "Auto Knuckles", "autoKnuckles", 10, 40, 125)
 
+-- Auto Roll Aura
+makeToggle(mainContent, "Auto Roll Aura", "roll", 10, 70, 125)
+
+-- Military Merchant
+local militaryBtn
+local function refreshMilitaryBtn()
+    if not militaryBtn then return end
+    militaryBtn.Text = "🎖 Auto Military: " .. (cfg.autoMilitary and "ON" or "OFF")
+    militaryBtn.BackgroundColor3 = cfg.autoMilitary and THEME.accent or THEME.bgCard
+    militaryBtn.BackgroundTransparency = 0.1
+    militaryBtn.TextColor3 = cfg.autoMilitary and Color3.fromRGB(255, 255, 255) or THEME.text
+end
+militaryBtn = Instance.new("TextButton")
+militaryBtn.Size = UDim2.new(1, -20, 0, 24)
+militaryBtn.Position = UDim2.new(0, 10, 0, 100)
+militaryBtn.BackgroundColor3 = THEME.bgCard
+militaryBtn.BackgroundTransparency = 0.1
+militaryBtn.Text = "🎖 Auto Military: OFF"
+militaryBtn.TextColor3 = THEME.text
+militaryBtn.Font = getFont()
+militaryBtn.TextSize = 9
+militaryBtn.BorderSizePixel = 0
+militaryBtn.AutoButtonColor = false
+militaryBtn.Parent = mainContent
+Instance.new("UICorner", militaryBtn).CornerRadius = UDim.new(0, 6)
+militaryBtn.MouseButton1Click:Connect(function() cfg.autoMilitary = not cfg.autoMilitary; refreshMilitaryBtn() end)
+
+-- STOP ALL (В САМОМ НИЗУ)
 local stopBtn = Instance.new("TextButton")
 stopBtn.Size = UDim2.new(1, -20, 0, 24)
-stopBtn.Position = UDim2.new(0, 10, 0, 164)
+stopBtn.Position = UDim2.new(0, 10, 0, 130)
 stopBtn.BackgroundColor3 = Color3.fromRGB(220, 70, 70)
 stopBtn.BackgroundTransparency = 0.1
 stopBtn.Text = "⛔ STOP ALL"
@@ -655,18 +612,24 @@ stopBtn.Parent = mainContent
 Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 6)
 
 stopBtn.MouseButton1Click:Connect(function()
-    cfg.onClick = false
     cfg.roll = false
     cfg.autoHatch = false
     cfg.autoGifts = false
     cfg.autoSanta = false
     cfg.autoKrampus = false
-    if toggleRefs.onClick then toggleRefs.onClick() end
-    if toggleRefs.roll then toggleRefs.roll() end
+    cfg.autoMilitary = false
+    cfg.autoKnuckles = false
+    
+    pcall(function() humanoid:UnequipTools() end)
+
+    for _, k in ipairs({"roll","autoKnuckles"}) do
+        if toggleRefs[k] then toggleRefs[k]() end
+    end
     if refreshAutoHatchBtn then refreshAutoHatchBtn() end
     if refreshGiftsBtn then refreshGiftsBtn() end
     if refreshSantaBtn then refreshSantaBtn() end
     if refreshKrampusBtn then refreshKrampusBtn() end
+    if refreshMilitaryBtn then refreshMilitaryBtn() end
 end)
 
 -- OPTIMIZE
@@ -955,7 +918,45 @@ autoHatchBtn.MouseButton1Click:Connect(function()
     if setAutoHatchState then pcall(function() setAutoHatchState:InvokeServer(cfg.autoHatch) end) end
 end)
 
-makeIntervalRow(eggContent, "Hatch interval", "hatchInterval", 68)
+local hatchLbl = Instance.new("TextLabel")
+hatchLbl.Size = UDim2.new(1, 0, 0, 16)
+hatchLbl.Position = UDim2.new(0, 10, 0, 68)
+hatchLbl.BackgroundTransparency = 1
+hatchLbl.Text = string.format("Hatch interval: %.2f sec", cfg.hatchInterval)
+hatchLbl.TextColor3 = THEME.text
+hatchLbl.Font = getFont()
+hatchLbl.TextSize = 10
+hatchLbl.TextXAlignment = Enum.TextXAlignment.Left
+hatchLbl.Parent = eggContent
+local hatchMinus = Instance.new("TextButton")
+hatchMinus.Size = UDim2.new(0, 28, 0, 18)
+hatchMinus.Position = UDim2.new(0, 10, 0, 86)
+hatchMinus.BackgroundColor3 = THEME.bgCard
+hatchMinus.BackgroundTransparency = 0.1
+hatchMinus.Text = "−"
+hatchMinus.TextColor3 = THEME.accent
+hatchMinus.Font = getFont()
+hatchMinus.TextSize = 12
+hatchMinus.BorderSizePixel = 0
+hatchMinus.AutoButtonColor = false
+hatchMinus.Parent = eggContent
+Instance.new("UICorner", hatchMinus).CornerRadius = UDim.new(0, 5)
+local hatchPlus = Instance.new("TextButton")
+hatchPlus.Size = UDim2.new(0, 28, 0, 18)
+hatchPlus.Position = UDim2.new(0, 42, 0, 86)
+hatchPlus.BackgroundColor3 = THEME.bgCard
+hatchPlus.BackgroundTransparency = 0.1
+hatchPlus.Text = "+"
+hatchPlus.TextColor3 = THEME.accent
+hatchPlus.Font = getFont()
+hatchPlus.TextSize = 12
+hatchPlus.BorderSizePixel = 0
+hatchPlus.AutoButtonColor = false
+hatchPlus.Parent = eggContent
+Instance.new("UICorner", hatchPlus).CornerRadius = UDim.new(0, 5)
+local function refreshHatchLbl() hatchLbl.Text = string.format("Hatch interval: %.2f sec", cfg.hatchInterval) end
+hatchMinus.MouseButton1Click:Connect(function() cfg.hatchInterval = math.max(0.01, cfg.hatchInterval - 0.01); refreshHatchLbl() end)
+hatchPlus.MouseButton1Click:Connect(function() cfg.hatchInterval = math.min(10, cfg.hatchInterval + 0.01); refreshHatchLbl() end)
 
 local EGG_LIST = {
     { name = "Earth",            label = "Earth",            price = "1 🏆" },
@@ -1047,7 +1048,7 @@ end
 
 giftsBtn = Instance.new("TextButton")
 giftsBtn.Size = UDim2.new(1, -20, 0, 26)
-giftsBtn.Position = UDim2.new(0, 10, 0, 40)
+giftsBtn.Position = UDim2.new(0, 10, 0, 36)
 giftsBtn.BackgroundColor3 = THEME.bgCard
 giftsBtn.BackgroundTransparency = 0.1
 giftsBtn.Text = "🎁 Auto Gifts: OFF"
@@ -1058,11 +1059,7 @@ giftsBtn.BorderSizePixel = 0
 giftsBtn.AutoButtonColor = false
 giftsBtn.Parent = eventContent
 Instance.new("UICorner", giftsBtn).CornerRadius = UDim.new(0, 6)
-
-giftsBtn.MouseButton1Click:Connect(function()
-    cfg.autoGifts = not cfg.autoGifts
-    refreshGiftsBtn()
-end)
+giftsBtn.MouseButton1Click:Connect(function() cfg.autoGifts = not cfg.autoGifts; refreshGiftsBtn() end)
 
 local santaBtn
 local function refreshSantaBtn()
@@ -1072,10 +1069,9 @@ local function refreshSantaBtn()
     santaBtn.BackgroundTransparency = 0.1
     santaBtn.TextColor3 = cfg.autoSanta and Color3.fromRGB(255, 255, 255) or THEME.text
 end
-
 santaBtn = Instance.new("TextButton")
 santaBtn.Size = UDim2.new(1, -20, 0, 26)
-santaBtn.Position = UDim2.new(0, 10, 0, 74)
+santaBtn.Position = UDim2.new(0, 10, 0, 68)
 santaBtn.BackgroundColor3 = THEME.bgCard
 santaBtn.BackgroundTransparency = 0.1
 santaBtn.Text = "🎅 Auto buy Santa Merchant: OFF"
@@ -1086,11 +1082,7 @@ santaBtn.BorderSizePixel = 0
 santaBtn.AutoButtonColor = false
 santaBtn.Parent = eventContent
 Instance.new("UICorner", santaBtn).CornerRadius = UDim.new(0, 6)
-
-santaBtn.MouseButton1Click:Connect(function()
-    cfg.autoSanta = not cfg.autoSanta
-    refreshSantaBtn()
-end)
+santaBtn.MouseButton1Click:Connect(function() cfg.autoSanta = not cfg.autoSanta; refreshSantaBtn() end)
 
 local krampusBtn
 local function refreshKrampusBtn()
@@ -1100,10 +1092,9 @@ local function refreshKrampusBtn()
     krampusBtn.BackgroundTransparency = 0.1
     krampusBtn.TextColor3 = cfg.autoKrampus and Color3.fromRGB(255, 255, 255) or THEME.text
 end
-
 krampusBtn = Instance.new("TextButton")
 krampusBtn.Size = UDim2.new(1, -20, 0, 26)
-krampusBtn.Position = UDim2.new(0, 10, 0, 108)
+krampusBtn.Position = UDim2.new(0, 10, 0, 100)
 krampusBtn.BackgroundColor3 = THEME.bgCard
 krampusBtn.BackgroundTransparency = 0.1
 krampusBtn.Text = "🎃 Auto buy Krampus Merchant: OFF"
@@ -1114,11 +1105,7 @@ krampusBtn.BorderSizePixel = 0
 krampusBtn.AutoButtonColor = false
 krampusBtn.Parent = eventContent
 Instance.new("UICorner", krampusBtn).CornerRadius = UDim.new(0, 6)
-
-krampusBtn.MouseButton1Click:Connect(function()
-    cfg.autoKrampus = not cfg.autoKrampus
-    refreshKrampusBtn()
-end)
+krampusBtn.MouseButton1Click:Connect(function() cfg.autoKrampus = not cfg.autoKrampus; refreshKrampusBtn() end)
 
 -- LOG
 local logContent = Instance.new("ScrollingFrame")
@@ -1254,14 +1241,7 @@ toggleBtn.MouseButton1Click:Connect(function()
 end)
 
 -- ==== AUTO LOOPS ====
-task.spawn(function()
-    while true do
-        if cfg.onClick and toolOnClick then pcall(function() toolOnClick:FireServer() end) end
-        task.wait(cfg.intervalClick)
-    end
-end)
-
--- Roll
+-- Roll Aura (LOGS ONLY REAL DROPS)
 local rollBusy = false
 task.spawn(function()
     while true do
@@ -1272,7 +1252,8 @@ task.spawn(function()
                 local ok, res = pcall(function() return table.pack(auraRoll:InvokeServer()) end)
                 if ok and res and res[1] ~= nil then
                     local auraName = tostring(res[1])
-                    if auraName ~= "Cooldown" and not auraName:lower():find("cooldown") then
+                    -- Проверка: это реальная аура или кулдаун?
+                    if auraName ~= "Cooldown" and not auraName:lower():find("cooldown") and auraName ~= "" then
                         cfg.auraCount = cfg.auraCount + 1
                         local ch = auraChances[auraName]
                         if ch and ch > 0 and ch < cfg.bestChance then
@@ -1281,7 +1262,8 @@ task.spawn(function()
                         end
                         refreshBestStats()
                         local chText = ch and (" (" .. formatChance(ch) .. ")") or ""
-                        addLog("🎲 " .. auraName .. chText, THEME.ok)
+                        -- Пишем в лог ТОЛЬКО если реально выпало
+                        addLog("🎲 DROP: " .. auraName .. chText, THEME.ok)
                     end
                 end
                 rollBusy = false
@@ -1290,7 +1272,24 @@ task.spawn(function()
     end
 end)
 
--- Hatch
+-- Strength: Knuckles ONLY (NO TELEPORT)
+local knucklesBusy = false
+task.spawn(function()
+    while true do
+        task.wait(cfg.strengthInterval)
+        if cfg.autoKnuckles and punchBagOnGiveStats and not knucklesBusy then
+            knucklesBusy = true
+            task.spawn(function()
+                pcall(function()
+                    punchBagOnGiveStats:FireServer("29", "VIP", true)
+                end)
+                knucklesBusy = false
+            end)
+        end
+    end
+end)
+
+-- Hatch (LOGS ONLY REAL EGGS)
 local hatchBusy = false
 task.spawn(function()
     while true do
@@ -1303,16 +1302,20 @@ task.spawn(function()
                     local totalOpened = 0
                     if type(res) == "table" then
                         for i, item in ipairs(res) do
-                            if item ~= "Cooldown" then totalOpened = totalOpened + 1 end
+                            -- Фильтр: считаем только реальные предметы, игнорируем Cooldown
+                            if item ~= "Cooldown" and tostring(item) ~= "" then 
+                                totalOpened = totalOpened + 1 
+                            end
                         end
-                    elseif type(res) == "string" and res ~= "Cooldown" then
+                    elseif type(res) == "string" and res ~= "Cooldown" and res ~= "" then
                         totalOpened = 1
                     end
+                    
                     if totalOpened > 0 then
                         cfg.eggsOpened = cfg.eggsOpened + totalOpened
                         eggCounter.Text = "Eggs: " .. cfg.eggsOpened
                         refreshBestStats()
-                        addLog("🥚 x" .. totalOpened, THEME.ok)
+                        addLog("🥚 REAL DROP: x" .. totalOpened, THEME.ok)
                     end
                 end
                 hatchBusy = false
@@ -1354,7 +1357,16 @@ task.spawn(function()
     end
 end)
 
--- Santa Merchant
+-- Merchants: Santa / Krampus
+local function runMerchant(name, slotKey, busyKey)
+    local slot = cfg[slotKey]
+    cfg[slotKey] = (slot % 5) + 1
+    local ok = pcall(function()
+        buyMerchantItem:InvokeServer(name, slot)
+    end)
+    return ok, slot
+end
+
 local santaBusy = false
 task.spawn(function()
     while true do
@@ -1362,11 +1374,7 @@ task.spawn(function()
         if cfg.autoSanta and buyMerchantItem and not santaBusy then
             santaBusy = true
             task.spawn(function()
-                local slot = cfg.santaSlot
-                cfg.santaSlot = (slot % 5) + 1
-                local ok = pcall(function()
-                    buyMerchantItem:InvokeServer("Santa Merchant", slot)
-                end)
+                local ok, slot = runMerchant("Santa Merchant", "santaSlot", "santaBusy")
                 if ok then
                     cfg.santaBuys = cfg.santaBuys + 1
                     addLog("🎅 Santa: slot " .. slot .. " (всего: " .. cfg.santaBuys .. ")", THEME.ok)
@@ -1379,7 +1387,6 @@ task.spawn(function()
     end
 end)
 
--- Krampus Merchant
 local krampusBusy = false
 task.spawn(function()
     while true do
@@ -1387,11 +1394,7 @@ task.spawn(function()
         if cfg.autoKrampus and buyMerchantItem and not krampusBusy then
             krampusBusy = true
             task.spawn(function()
-                local slot = cfg.krampusSlot
-                cfg.krampusSlot = (slot % 5) + 1
-                local ok = pcall(function()
-                    buyMerchantItem:InvokeServer("Krampus Merchant", slot)
-                end)
+                local ok, slot = runMerchant("Krampus Merchant", "krampusSlot", "krampusBusy")
                 if ok then
                     cfg.krampusBuys = cfg.krampusBuys + 1
                     addLog("🎃 Krampus: slot " .. slot .. " (всего: " .. cfg.krampusBuys .. ")", THEME.ok)
@@ -1399,6 +1402,27 @@ task.spawn(function()
                     addLog("🎃 Krampus: ошибка slot " .. slot, THEME.err)
                 end
                 krampusBusy = false
+            end)
+        end
+    end
+end)
+
+-- Military Merchant
+local militaryBusy = false
+task.spawn(function()
+    while true do
+        task.wait(cfg.militaryInterval)
+        if cfg.autoMilitary and buyMerchantItem and not militaryBusy then
+            militaryBusy = true
+            task.spawn(function()
+                local ok, slot = runMerchant("Military Merchant", "militarySlot", "militaryBusy")
+                if ok then
+                    cfg.militaryBuys = cfg.militaryBuys + 1
+                    addLog("🎖 Military: slot " .. slot .. " (всего: " .. cfg.militaryBuys .. ")", THEME.ok)
+                else
+                    addLog("🎖 Military: ошибка slot " .. slot, THEME.err)
+                end
+                militaryBusy = false
             end)
         end
     end
